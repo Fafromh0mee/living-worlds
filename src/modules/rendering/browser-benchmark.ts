@@ -6,7 +6,7 @@ import { CHARACTER_MANIFEST } from './character-manifest.ts';
 export interface BrowserBenchmarkOptions {
   readonly counts?: readonly number[]; readonly warmupMs?: number; readonly measureMs?: number; readonly dpr?: number;
   readonly shadows?: boolean; readonly targetFps?: 30 | 60 | 'uncapped'; readonly characterId?: string;
-  readonly environment?: boolean; readonly vegetation?: boolean; readonly particles?: boolean; readonly wind?: boolean; readonly quality?: 'low' | 'medium' | 'high'; readonly manualTimeMinutes?: number | null; readonly animationMode?: 'idle' | 'walk';
+  readonly environment?: boolean; readonly vegetation?: boolean; readonly particles?: boolean; readonly wind?: boolean; readonly quality?: 'low' | 'medium' | 'high'; readonly manualTimeMinutes?: number | null; readonly animationMode?: 'idle' | 'walk'; readonly previewClip?: string;
   readonly stageWidth?: number; readonly stageHeight?: number;
 }
 export interface BrowserBenchmarkRow {
@@ -27,7 +27,7 @@ export async function runWebGLPlaceholderBenchmark(canvas: HTMLCanvasElement, op
   for (const count of counts) {
     const abort = new AbortController();
     const viewport = () => ({ width: stageWidth, height: stageHeight, pixelRatio: dpr });
-    const renderer = await createRenderer({ canvas, viewport: viewport(), characterUrl: '', characterId, shadows, environment: { enabled: options.environment !== false, vegetation: options.vegetation !== false, particles: options.particles !== false, wind: options.wind !== false, quality: options.quality ?? 'medium', manualTimeMinutes: options.manualTimeMinutes ?? null }, signal: abort.signal });
+    const renderer = await createRenderer({ canvas, viewport: viewport(), characterUrl: '', characterId, previewClip: options.previewClip, shadows, environment: { enabled: options.environment !== false, vegetation: options.vegetation !== false, particles: options.particles !== false, wind: options.wind !== false, quality: options.quality ?? 'medium', manualTimeMinutes: options.manualTimeMinutes ?? null }, signal: abort.signal });
     const loop = new IndependentRenderLoop(renderer, canvas, viewport, targetFps);
     loop.publish({ nowMs: performance.now(), deltaSeconds: 0, tracking: makeFrame(count, 0, animationMode), world: { id: 'living-garden', dayPhase: .5 }, companions: [] } satisfies SceneSnapshot);
     const started = performance.now(); const publish = window.setInterval(() => { const phase = (performance.now() - started) / 1000; loop.publish({ nowMs: performance.now(), deltaSeconds: .1, tracking: makeFrame(count, phase, animationMode), world: { id: 'living-garden', dayPhase: .5 }, companions: [] } satisfies SceneSnapshot); }, 100);

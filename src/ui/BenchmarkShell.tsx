@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { CHARACTER_MANIFEST } from '../modules/rendering/character-manifest';
+import { CHARACTER_MANIFEST, MOMO_CLIP_NAMES } from '../modules/rendering/character-manifest';
 import { runWebGLPlaceholderBenchmark, type BrowserBenchmarkRow } from '../modules/rendering/browser-benchmark';
 
 const counts = [0, 1, 5, 6, 10, 20, 30, 50];
@@ -14,8 +14,9 @@ export function BenchmarkShell() {
   const [environment, setEnvironment] = useState(true); const [vegetation, setVegetation] = useState(true); const [particles, setParticles] = useState(true); const [wind, setWind] = useState(true); const [quality, setQuality] = useState<'low' | 'medium' | 'high'>('medium'); const [manualTime, setManualTime] = useState<number | null>(null);
   const [stageSize, setStageSize] = useState<'1920x1080' | '1280x720'>('1920x1080');
   const [animationMode, setAnimationMode] = useState<'idle' | 'walk'>('idle');
+  const [previewClip, setPreviewClip] = useState('Stand_and_Chat');
   const [running, setRunning] = useState(false); const [rows, setRows] = useState<BrowserBenchmarkRow[]>([]); const [message, setMessage] = useState('Ready. The sequence runs 0/1/5/6/10/20/30/50 avatars.');
-  async function run() { const canvas = canvasRef.current; if (!canvas || running) return; const [stageWidth, stageHeight] = stageSize.split('x').map(Number); setRunning(true); setRows([]); setMessage('Running sequential warm-up and measurement…'); try { const result = await runWebGLPlaceholderBenchmark(canvas, { counts, warmupMs: warmup, measureMs: duration, dpr, shadows, targetFps: fps, characterId, environment, vegetation, particles, wind, quality, manualTimeMinutes: manualTime, stageWidth, stageHeight, animationMode }); setRows(result); setMessage(`Completed ${result.length} cases.`); } catch (error) { setMessage(error instanceof Error ? error.message : 'Benchmark failed'); } finally { setRunning(false); } }
+  async function run() { const canvas = canvasRef.current; if (!canvas || running) return; const [stageWidth, stageHeight] = stageSize.split('x').map(Number); setRunning(true); setRows([]); setMessage('Running sequential warm-up and measurement…'); try { const result = await runWebGLPlaceholderBenchmark(canvas, { counts, warmupMs: warmup, measureMs: duration, dpr, shadows, targetFps: fps, characterId, environment, vegetation, particles, wind, quality, manualTimeMinutes: manualTime, stageWidth, stageHeight, animationMode, previewClip }); setRows(result); setMessage(`Completed ${result.length} cases.`); } catch (error) { setMessage(error instanceof Error ? error.message : 'Benchmark failed'); } finally { setRunning(false); } }
   const exportJson = () => download('living-worlds-render-benchmark.json', JSON.stringify({ format: 'living-worlds-render-benchmark-v2', rows }, null, 2), 'application/json');
   const exportCsv = () => { if (!rows.length) return; const keys = Object.keys(rows[0]) as Array<keyof BrowserBenchmarkRow>; download('living-worlds-render-benchmark.csv', [keys.join(','), ...rows.map((row) => keys.map((key) => JSON.stringify(row[key])).join(','))].join('\n'), 'text/csv'); };
   return <main className="kiosk"><header><p className="eyebrow">Living Worlds · Renderer benchmark</p><h1>Production WebGL benchmark</h1><p>Manual Chrome test surface. Local renderer only; no uploads or external assets.</p></header>
@@ -27,6 +28,7 @@ export function BenchmarkShell() {
       <label>Stage resolution<select value={stageSize} onChange={(event) => setStageSize(event.target.value as '1920x1080' | '1280x720')}><option value="1920x1080">1920×1080</option><option value="1280x720">1280×720</option></select></label>
       <label>Character<select value={characterId} onChange={(event) => setCharacterId(event.target.value)}>{CHARACTER_MANIFEST.characters.map((entry) => <option key={entry.id} value={entry.id}>{entry.id}</option>)}</select></label>
       <label>Animation<select value={animationMode} onChange={(event) => setAnimationMode(event.target.value as 'idle' | 'walk')}><option value="idle">Idle · Stand_and_Chat</option><option value="walk">Walk · Walking</option></select></label>
+      <label>Clip preview<select value={previewClip} onChange={(event) => setPreviewClip(event.target.value)}>{MOMO_CLIP_NAMES.map((clip) => <option key={clip} value={clip}>{clip}</option>)}</select></label>
       <label><input type="checkbox" checked={shadows} onChange={(event) => setShadows(event.target.checked)} /> Shadows enabled</label>
       <label><input type="checkbox" checked={environment} onChange={(event) => setEnvironment(event.target.checked)} /> Environment enabled</label>
       <label><input type="checkbox" checked={vegetation} onChange={(event) => setVegetation(event.target.checked)} /> Vegetation</label>

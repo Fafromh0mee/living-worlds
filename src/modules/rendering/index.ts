@@ -5,6 +5,7 @@ import type { RendererFactory, RendererOptions, SceneRenderer, SceneSnapshot, Tr
 import { RenderMetrics } from './metrics.ts';
 import { CHARACTER_MANIFEST, characterForTrack, validateCharacterManifest, type CharacterManifestEntry } from './character-manifest.ts';
 import { LivingEnvironment } from '../environment/index.ts';
+import { decideLocomotion } from './locomotion.ts';
 
 interface Avatar {
   readonly id: TrackId;
@@ -17,6 +18,19 @@ interface Avatar {
   targetScale: number;
   targetRotation: number;
   velocity: THREE.Vector3;
+  readonly rawGroundVelocity: THREE.Vector2;
+  readonly smoothedGroundVelocity: THREE.Vector2;
+  locomotionState: 'idle' | 'walk';
+  candidateState: 'idle' | 'walk';
+  candidateSinceMs: number;
+  stateSinceMs: number;
+  transitionCount: number;
+  facingYaw: number;
+  playbackSpeed: number;
+  activeClipName: string | null;
+  lastObservationFrameId: number;
+  lastObservationAtMs: number;
+  lastObservationX: number;
   life: number;
   removal: number | null;
   lastSeenMs: number;
@@ -74,6 +88,7 @@ class CharacterRenderer implements SceneRenderer {
   private readonly ground: THREE.Mesh;
   private readonly metrics = new RenderMetrics();
   private readonly characterId: string | undefined;
+  private readonly previewClip: string | undefined;
   private readonly environment: LivingEnvironment;
   private readonly environmentManualTimeMinutes: number | null;
   private readonly environmentPositions = Array.from({ length: 8 }, () => new THREE.Vector2());
@@ -86,6 +101,7 @@ class CharacterRenderer implements SceneRenderer {
   constructor(options: RendererOptions, templates: ReadonlyMap<string, CharacterTemplate>) {
     this.canvas = options.canvas;
     this.characterId = options.characterId;
+    this.previewClip = options.previewClip;
     this.environmentManualTimeMinutes = options.environment?.manualTimeMinutes ?? null;
     this.templates = templates;
     this.renderer = new THREE.WebGLRenderer({ canvas: options.canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -134,7 +150,8 @@ class CharacterRenderer implements SceneRenderer {
     contactShadow.position.set(0, .05, -.08);
     root.add(contactShadow);
     const avatar: Avatar = { id: person.id, character: template.entry, root, mixer, actions, contactShadow, targetPosition: this.positionFor(person), targetScale: this.scaleFor(person, template.entry),
-      targetRotation: 0, velocity: new THREE.Vector3(), life: 0, removal: null, lastSeenMs: person.lastSeenAtMs, activeAction: null };
+      targetRotation: 0, velocity: new THREE.Vector3(), rawGroundVelocity: new THREE.Vector2(), smoothedGroundVelocity: new THREE.Vector2(), locomotionState: 'idle', candidateState: 'idle', candidateSinceMs: 0, stateSinceMs: performance.now(), transitionCount: 0, facingYaw: 0, playbackSpeed: 1, activeClipName: null, lastObservationFrameId: -1, lastObservationAtMs: 0, lastObservationX: 0, life: 0, removal: null, lastSeenMs: person.lastSeenAtMs, activeAction: null };
+    avatar.lastObservationX = avatar.targetPosition.x;
     root.position.copy(avatar.targetPosition);
     root.scale.setScalar(.001);
     this.scene.add(root);
@@ -148,22 +165,37 @@ class CharacterRenderer implements SceneRenderer {
 
   private play(avatar: Avatar, name: 'idle' | 'walk', fade = .18) {
     if (!avatar.mixer || !avatar.actions.size) return;
-    const configured = avatar.character.clips[name];
+    const configured = name === 'idle' && this.previewClip ? this.previewClip : avatar.character.clips[name];
     const names = (Array.isArray(configured) ? configured : [configured]).map((value) => value.toLowerCase());
     const action = [...avatar.actions.entries()].find(([key]) => names.includes(key) || key.includes(name))?.[1] ?? avatar.actions.values().next().value as THREE.AnimationAction | undefined;
     if (!action || action === avatar.activeAction) return;
     action.reset().fadeIn(fade).play();
     for (const other of avatar.actions.values()) if (other !== action) other.fadeOut(fade);
     avatar.activeAction = action;
+    avatar.activeClipName = action.getClip().name;
   }
 
   private updateAvatar(avatar: Avatar, person: TrackedPerson, snapshot: SceneSnapshot, delta: number) {
     const next = this.positionFor(person);
-    avatar.velocity.lerp(next.clone().sub(avatar.targetPosition), clamp(delta * 8, 0, 1));
-    const moving = avatar.velocity.length() > .025;
+    if (snapshot.tracking.frameId !== avatar.lastObservationFrameId) {
+      const observationDelta = avatar.lastObservationAtMs > 0 ? (snapshot.nowMs - avatar.lastObservationAtMs) / 1000 : 0;
+      const rawSpeed = observationDelta > .0001 ? (next.x - avatar.lastObservationX) / observationDelta : 0;
+      avatar.rawGroundVelocity.set(Math.abs(rawSpeed) < .05 ? 0 : rawSpeed, 0);
+      avatar.lastObservationX = next.x;
+      avatar.lastObservationAtMs = snapshot.nowMs;
+      avatar.lastObservationFrameId = snapshot.tracking.frameId;
+    }
+    avatar.smoothedGroundVelocity.x = damp(avatar.smoothedGroundVelocity.x, avatar.rawGroundVelocity.x, 9, delta);
+    const speed = Math.abs(avatar.smoothedGroundVelocity.x);
+    const decision = decideLocomotion(avatar.locomotionState, avatar.candidateState, avatar.candidateSinceMs, avatar.stateSinceMs, speed, snapshot.nowMs);
+    avatar.candidateState = decision.candidate; avatar.candidateSinceMs = decision.candidateSinceMs;
+    if (decision.transitioned) { avatar.locomotionState = decision.state; avatar.stateSinceMs = snapshot.nowMs; avatar.transitionCount++; this.play(avatar, decision.state, .3); }
+    const moving = avatar.locomotionState === 'walk';
     avatar.targetPosition.copy(next);
     avatar.targetScale = this.scaleFor(person, avatar.character);
-    avatar.targetRotation = moving ? Math.atan2(avatar.velocity.x, Math.max(.001, Math.abs(avatar.velocity.z) + .2)) * .12 : 0;
+    const targetYaw = moving && Math.abs(avatar.smoothedGroundVelocity.x) > .08 ? clamp(avatar.smoothedGroundVelocity.x < 0 ? .35 : -.35, -.524, .524) : 0;
+    avatar.facingYaw = damp(avatar.facingYaw, targetYaw, 8, delta);
+    avatar.targetRotation = avatar.facingYaw;
     avatar.lastSeenMs = person.lastSeenAtMs;
     avatar.removal = null;
     avatar.root.position.lerp(avatar.targetPosition, 1 - Math.exp(-10 * delta));
@@ -172,8 +204,9 @@ class CharacterRenderer implements SceneRenderer {
     avatar.contactShadow.scale.x = damp(avatar.contactShadow.scale.x, 1.1 * avatar.targetScale, 8, delta);
     (avatar.contactShadow.material as THREE.MeshBasicMaterial).opacity = .32 * clamp(avatar.root.scale.x / Math.max(.001, avatar.targetScale), 0, 1);
     avatar.life = Math.min(1, avatar.life + delta * 4);
-    if (avatar.mixer) avatar.mixer.update(delta);
-    this.play(avatar, moving ? 'walk' : 'idle');
+    avatar.playbackSpeed = moving ? damp(avatar.playbackSpeed, clamp(.65 + speed * .35, .65, 1.4), 6, delta) : damp(avatar.playbackSpeed, 1, 6, delta);
+    if (avatar.activeAction) avatar.activeAction.timeScale = avatar.playbackSpeed;
+    if (avatar.mixer) avatar.mixer.update(Math.min(.1, Math.max(0, delta)));
     // A tiny bob keeps placeholders alive while clips are absent.
     if (!avatar.mixer) avatar.root.position.y += Math.sin(snapshot.nowMs * .004 + person.center.x * 8) * .025;
   }
@@ -242,6 +275,7 @@ class CharacterRenderer implements SceneRenderer {
   }
 
   getReport() { return this.metrics.report(this.avatars.size); }
+  getAnimationTelemetry() { return [...this.avatars.values()].map((avatar) => ({ id: avatar.id, state: avatar.locomotionState, rawVelocity: avatar.rawGroundVelocity.x, smoothedVelocity: avatar.smoothedGroundVelocity.x, activeClip: avatar.activeClipName, playbackSpeed: avatar.playbackSpeed, transitions: avatar.transitionCount })); }
   getRenderInfo() {
     const gl = this.renderer.getContext();
     const debug = gl.getExtension('WEBGL_debug_renderer_info') as { UNMASKED_VENDOR_WEBGL: number; UNMASKED_RENDERER_WEBGL: number } | null;
@@ -262,6 +296,7 @@ class CharacterRenderer implements SceneRenderer {
     this.ground.geometry.dispose();
     (this.ground.material as THREE.Material).dispose();
     this.renderer.renderLists.dispose();
+    this.renderer.clear();
     this.renderer.dispose();
     this.clock.stop();
     // Keep ownership of the caller's canvas; clear only its drawing buffer.

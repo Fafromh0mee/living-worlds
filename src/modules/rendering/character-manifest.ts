@@ -35,6 +35,7 @@ export interface CharacterManifest {
 
 export const PLACEHOLDER_CHARACTER_ID = 'placeholder';
 export const MOMO_CHARACTER_ID = 'momo';
+export const MOMO_CLIP_NAMES = ['Running', 'Walking', 'Arm_Circle_Shuffle', 'Finger_Wag_No', 'FunnyDancing_01', 'Hop_with_Arms_Raised', 'Pod_Baby_Groove', 'Shrug', 'Stand_and_Chat', 'Wave_One_Hand', 'Wave_for_Help_1', 'Wave_for_Help_2', 'Wave_for_Help_3', 'walking_2'] as const;
 
 /** Local registration point. Add approved Meshy entries here without changing contracts. */
 export const CHARACTER_MANIFEST: CharacterManifest = {

@@ -11,6 +11,7 @@ export interface RendererInfo {
   readonly vendor: string;
   readonly renderer: string;
 }
+export interface AnimationTelemetry { readonly id: string; readonly state: 'idle' | 'walk'; readonly rawVelocity: number; readonly smoothedVelocity: number; readonly activeClip: string | null; readonly playbackSpeed: number; readonly transitions: number }
 
 export interface RenderTelemetry extends RenderReport {
   readonly rafIntervalP50Ms: number;
@@ -33,12 +34,14 @@ export interface RenderTelemetry extends RenderReport {
   readonly webglRenderer: string;
   readonly memoryMeasured: boolean;
   readonly renderFpsBasis: 'render-intervals-over-first-last';
+  readonly animationTelemetry: readonly AnimationTelemetry[];
 }
 
 interface RendererTelemetrySource extends SceneRenderer {
   getReport?: () => RenderReport;
   getRenderInfo?: () => RendererInfo;
   resetReport?: () => void;
+  getAnimationTelemetry?: () => readonly AnimationTelemetry[];
 }
 
 const percentile = (values: readonly number[], fraction: number) => {
@@ -136,6 +139,7 @@ export class IndependentRenderLoop {
       webglRenderer: info.renderer,
       memoryMeasured,
       renderFpsBasis: 'render-intervals-over-first-last',
+      animationTelemetry: this.renderer.getAnimationTelemetry?.() ?? [],
     };
   }
 

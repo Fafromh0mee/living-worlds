@@ -248,6 +248,7 @@ export function KioskShell() {
         <div><dt>Active · draw calls · triangles</dt><dd>{renderReport?.activeAvatars ?? 0} · {renderReport?.drawCallsMeasured ?? 0} · {renderReport?.trianglesMeasured ?? 0}</dd></div>
         <div><dt>Canvas pixels</dt><dd>{renderReport ? `${renderReport.canvasPixelWidth}×${renderReport.canvasPixelHeight}` : 'n/a'}</dd></div>
         <div><dt>Render memory</dt><dd>{renderReport?.jsHeapUsedMb === null || renderReport?.jsHeapUsedMb === undefined ? 'n/a' : `${renderReport.jsHeapUsedMb.toFixed(1)} MB`}</dd></div>
+        <div><dt>Avatar motion</dt><dd>{renderReport?.animationTelemetry.length ? renderReport.animationTelemetry.map((avatar) => `${avatar.id}: ${avatar.state}/${avatar.activeClip ?? 'none'} ${avatar.playbackSpeed.toFixed(2)}× · v ${avatar.smoothedVelocity.toFixed(2)} · ${avatar.transitions}`).join(' · ') : 'n/a'}</dd></div>
       </dl>
       <section className="stage vision-stage" aria-label="Mirrored vision diagnostic">
         <canvas ref={canvasRef} aria-label="Mirrored webcam or selected media with detection boxes and temporary track IDs" />
