@@ -5,7 +5,7 @@ import type { RendererFactory, RendererOptions, SceneRenderer, SceneSnapshot, Tr
 import { RenderMetrics } from './metrics.ts';
 import { CHARACTER_MANIFEST, characterForTrack, validateCharacterManifest, type CharacterManifestEntry } from './character-manifest.ts';
 import { LivingEnvironment } from '../environment/index.ts';
-import { decideLocomotion } from './locomotion.ts';
+import { decideLocomotion, VISITOR_FACING_YAW } from './locomotion.ts';
 
 interface Avatar {
   readonly id: TrackId;
@@ -193,7 +193,7 @@ class CharacterRenderer implements SceneRenderer {
     const moving = avatar.locomotionState === 'walk';
     avatar.targetPosition.copy(next);
     avatar.targetScale = this.scaleFor(person, avatar.character);
-    const targetYaw = moving && Math.abs(avatar.smoothedGroundVelocity.x) > .08 ? clamp(avatar.smoothedGroundVelocity.x < 0 ? .35 : -.35, -.524, .524) : 0;
+    const targetYaw = VISITOR_FACING_YAW;
     avatar.facingYaw = damp(avatar.facingYaw, targetYaw, 8, delta);
     avatar.targetRotation = avatar.facingYaw;
     avatar.lastSeenMs = person.lastSeenAtMs;

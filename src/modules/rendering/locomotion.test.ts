@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { decideLocomotion } from './locomotion.ts';
+import { decideLocomotion, VISITOR_FACING_YAW } from './locomotion.ts';
+
+test('visitor facing remains front-facing regardless of movement direction', () => {
+  assert.equal(VISITOR_FACING_YAW, 0);
+});
 
 test('stationary jitter stays idle and slow motion needs confirmation', () => {
   let result = decideLocomotion('idle', 'idle', 0, 0, .04, 500);

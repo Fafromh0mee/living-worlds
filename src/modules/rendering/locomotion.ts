@@ -1,4 +1,7 @@
 export type LocomotionState = 'idle' | 'walk';
+
+/** Visitor avatars always face the viewer; manifest orientation stays on the character clone. */
+export const VISITOR_FACING_YAW = 0;
 export interface LocomotionDecision { readonly state: LocomotionState; readonly candidate: LocomotionState; readonly candidateSinceMs: number; readonly transitioned: boolean }
 
 /** Horizontal-only hysteresis: idle→walk is harder than walk→idle. */
