@@ -3,9 +3,11 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import type { RendererFactory, RendererOptions, SceneRenderer, SceneSnapshot, TrackId, TrackedPerson, ViewportSize } from '../../shared/contracts.ts';
 import { RenderMetrics } from './metrics.ts';
+import { CHARACTER_MANIFEST, characterForTrack, validateCharacterManifest, type CharacterManifestEntry } from './character-manifest.ts';
 
 interface Avatar {
   readonly id: TrackId;
+  readonly character: CharacterManifestEntry;
   readonly root: THREE.Group;
   readonly mixer: THREE.AnimationMixer | null;
   readonly actions: Map<string, THREE.AnimationAction>;
@@ -20,12 +22,12 @@ interface Avatar {
   activeAction: THREE.AnimationAction | null;
 }
 
-interface CharacterTemplate { object: THREE.Object3D; clips: readonly THREE.AnimationClip[] }
+interface CharacterTemplate { object: THREE.Object3D; clips: readonly THREE.AnimationClip[]; entry: CharacterManifestEntry }
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const damp = (current: number, target: number, lambda: number, delta: number) => current + (target - current) * (1 - Math.exp(-lambda * delta));
 
-function placeholderCharacter(): CharacterTemplate {
+function placeholderCharacter(entry: CharacterManifestEntry = CHARACTER_MANIFEST.characters[0]): CharacterTemplate {
   const group = new THREE.Group();
   group.name = 'placeholder-character';
   const material = new THREE.MeshStandardMaterial({ color: 0x83d6a2, roughness: .82, metalness: .02 });
@@ -43,7 +45,7 @@ function placeholderCharacter(): CharacterTemplate {
     eye.position.set(x, 2.1, .37);
     group.add(eye);
   }
-  return { object: group, clips: [] };
+  return { object: group, clips: [], entry };
 }
 
 function setShadowFlags(root: THREE.Object3D) {
@@ -58,7 +60,7 @@ class CharacterRenderer implements SceneRenderer {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.OrthographicCamera(-5, 5, 5, -5, .1, 100);
   private readonly avatars = new Map<TrackId, Avatar>();
-  private readonly template: CharacterTemplate;
+  private readonly templates: ReadonlyMap<string, CharacterTemplate>;
   private readonly ground: THREE.Mesh;
   private readonly metrics = new RenderMetrics();
   private readonly clock = new THREE.Clock();
@@ -67,9 +69,9 @@ class CharacterRenderer implements SceneRenderer {
   private worldWidth = 10;
   private worldHeight = 10;
 
-  constructor(options: RendererOptions, template: CharacterTemplate) {
+  constructor(options: RendererOptions, templates: ReadonlyMap<string, CharacterTemplate>) {
     this.canvas = options.canvas;
-    this.template = template;
+    this.templates = templates;
     this.renderer = new THREE.WebGLRenderer({ canvas: options.canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(clamp(options.viewport.pixelRatio, .5, 1.5));
     this.renderer.shadowMap.enabled = true;
@@ -103,16 +105,18 @@ class CharacterRenderer implements SceneRenderer {
   private createAvatar(person: TrackedPerson): Avatar {
     const root = new THREE.Group();
     root.name = `avatar-${person.id}`;
-    const cloned = cloneSkeleton(this.template.object);
+    const template = this.templates.get(characterForTrack(person.id).id) ?? this.templates.values().next().value!;
+    const cloned = cloneSkeleton(template.object);
+    cloned.rotation.set(template.entry.rotation.x, template.entry.rotation.y, template.entry.rotation.z);
     root.add(cloned);
-    const mixer = this.template.clips.length ? new THREE.AnimationMixer(cloned) : null;
+    const mixer = template.clips.length ? new THREE.AnimationMixer(cloned) : null;
     const actions = new Map<string, THREE.AnimationAction>();
-    if (mixer) for (const clip of this.template.clips) actions.set(clip.name.toLowerCase(), mixer.clipAction(clip));
+    if (mixer) for (const clip of template.clips) actions.set(clip.name.toLowerCase(), mixer.clipAction(clip));
     const contactShadow = new THREE.Mesh(new THREE.CircleGeometry(.52, 20), new THREE.MeshBasicMaterial({ color: 0x071417, transparent: true, opacity: .32, depthWrite: false }));
     contactShadow.scale.set(1.2, .28, 1);
     contactShadow.position.set(0, .05, -.08);
     root.add(contactShadow);
-    const avatar: Avatar = { id: person.id, root, mixer, actions, contactShadow, targetPosition: this.positionFor(person), targetScale: this.scaleFor(person),
+    const avatar: Avatar = { id: person.id, character: template.entry, root, mixer, actions, contactShadow, targetPosition: this.positionFor(person), targetScale: this.scaleFor(person),
       targetRotation: 0, velocity: new THREE.Vector3(), life: 0, removal: null, lastSeenMs: person.lastSeenAtMs, activeAction: null };
     root.position.copy(avatar.targetPosition);
     root.scale.setScalar(.001);
@@ -121,11 +125,15 @@ class CharacterRenderer implements SceneRenderer {
     return avatar;
   }
 
-  private scaleFor(person: TrackedPerson) { return clamp(person.face.height * this.worldHeight * .72, .55, 2.2); }
+  private scaleFor(person: TrackedPerson) {
+    return clamp(person.face.height * this.worldHeight * .72 * characterForTrack(person.id).scale, .55, 2.2);
+  }
 
   private play(avatar: Avatar, name: 'idle' | 'walk', fade = .18) {
     if (!avatar.mixer || !avatar.actions.size) return;
-    const action = [...avatar.actions.entries()].find(([key]) => key.includes(name))?.[1] ?? avatar.actions.values().next().value as THREE.AnimationAction | undefined;
+    const configured = avatar.character.clips[name];
+    const names = (Array.isArray(configured) ? configured : [configured]).map((value) => value.toLowerCase());
+    const action = [...avatar.actions.entries()].find(([key]) => names.includes(key) || key.includes(name))?.[1] ?? avatar.actions.values().next().value as THREE.AnimationAction | undefined;
     if (!action || action === avatar.activeAction) return;
     action.reset().fadeIn(fade).play();
     for (const other of avatar.actions.values()) if (other !== action) other.fadeOut(fade);
@@ -183,8 +191,8 @@ class CharacterRenderer implements SceneRenderer {
     avatar.root.removeFromParent();
   }
 
-  private disposeTemplate() {
-    this.template.object.traverse((node) => {
+  private disposeTemplate(template: CharacterTemplate) {
+    template.object.traverse((node) => {
       if (!(node instanceof THREE.Mesh)) return;
       node.geometry.dispose();
       const materials = Array.isArray(node.material) ? node.material : [node.material];
@@ -210,13 +218,14 @@ class CharacterRenderer implements SceneRenderer {
   }
 
   getReport() { return this.metrics.report(this.avatars.size); }
+  getRenderInfo() { return { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, canvasWidth: this.canvas.width, canvasHeight: this.canvas.height }; }
 
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
     for (const avatar of this.avatars.values()) this.disposeAvatar(avatar);
     this.avatars.clear();
-    this.disposeTemplate();
+    for (const template of this.templates.values()) this.disposeTemplate(template);
     this.ground.geometry.dispose();
     (this.ground.material as THREE.Material).dispose();
     this.renderer.renderLists.dispose();
@@ -228,26 +237,32 @@ class CharacterRenderer implements SceneRenderer {
   }
 }
 
-async function loadTemplate(url: string, signal: AbortSignal): Promise<CharacterTemplate> {
-  if (!url) return placeholderCharacter();
+async function loadTemplate(entry: CharacterManifestEntry, overrideUrl: string, signal: AbortSignal): Promise<CharacterTemplate> {
+  const url = overrideUrl || entry.file;
+  if (!url) return placeholderCharacter(entry);
   try {
     signal.throwIfAborted();
     const loader = new GLTFLoader();
     const gltf = await loader.loadAsync(url);
     signal.throwIfAborted();
     setShadowFlags(gltf.scene);
-    return { object: gltf.scene, clips: gltf.animations };
+    return { object: gltf.scene, clips: gltf.animations, entry };
   } catch (error) {
     if (signal.aborted) throw error;
     // Missing optional art is recoverable: the placeholder keeps the kiosk usable.
-    return placeholderCharacter();
+    return placeholderCharacter(entry);
   }
 }
 
 export const createRenderer: RendererFactory = async (options) => {
-  const template = await loadTemplate(options.characterUrl, options.signal);
+  const errors = validateCharacterManifest(CHARACTER_MANIFEST);
+  if (errors.length) throw new Error(`Invalid character manifest: ${errors.join('; ')}`);
+  const templates = new Map<string, CharacterTemplate>();
+  for (const entry of CHARACTER_MANIFEST.characters) {
+    templates.set(entry.id, await loadTemplate(entry, entry.id === CHARACTER_MANIFEST.defaultCharacterId ? options.characterUrl : '', options.signal));
+  }
   options.signal.throwIfAborted();
-  return new CharacterRenderer(options, template);
+  return new CharacterRenderer(options, templates);
 };
 
 export { RenderMetrics } from './metrics.ts';

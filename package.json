@@ -16,6 +16,8 @@
     "prebuild": "pnpm vision:assets",
     "vision:browser": "node scripts/vision-browser-smoke.mjs",
     "render:benchmark": "node --experimental-strip-types scripts/render-benchmark.ts"
+    ,"validate:characters": "node --experimental-strip-types scripts/validate-characters.ts",
+    "render:browser": "node scripts/render-browser-benchmark.mjs"
   },
   "dependencies": {
     "next": "16.5.3",

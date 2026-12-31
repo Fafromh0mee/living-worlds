@@ -11,11 +11,15 @@ import type { VisionReport } from '../runtime/metrics';
 import { VisionSession } from '../runtime/vision-session';
 import { VisionDebugSurface } from './vision-debug-surface';
 import { createRenderer } from '../modules/rendering';
-import type { RenderReport } from '../modules/rendering/metrics';
+import type { RenderTelemetry } from '../runtime/render-loop';
 import type { SceneRenderer, SceneSnapshot } from '../shared/contracts';
+import { IndependentRenderLoop } from '../runtime/render-loop';
+import { runWebGLPlaceholderBenchmark } from '../modules/rendering/browser-benchmark';
+
+declare global { interface Window { __livingWorldsRunWebglBenchmark?: () => Promise<unknown> } }
 
 interface RunConfiguration { requestedCameraResolution: string; sourceSize: { width: number; height: number } | null; detectionFps: number; capacity: number; threshold: number }
-interface RunResult { report: VisionReport; renderReport: RenderReport | null; completed: boolean; configuration: RunConfiguration }
+interface RunResult { report: VisionReport; renderReport: RenderTelemetry | null; completed: boolean; configuration: RunConfiguration }
 
 export function KioskShell() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -24,23 +28,25 @@ export function KioskShell() {
   const rendererRef = useRef<SceneRenderer | null>(null);
   const rendererAbortRef = useRef<AbortController | null>(null);
   const sessionRef = useRef<VisionSession | null>(null);
+  const renderLoopRef = useRef<IndependentRenderLoop | null>(null);
   const settleRef = useRef<((result: RunResult) => void) | null>(null);
   const generation = useRef(0);
   const configurationRef = useRef<RunConfiguration | null>(null);
   const lastResultRef = useRef<RunResult | null>(null);
   const countsRef = useRef({ detected: 0, visible: 0, coasting: 0 });
   const mounted = useRef(true);
-  const [resolution, setResolution] = useState('640x480');
+  const [resolution, setResolution] = useState(`${KIOSK_CONFIG.cameraWidth}x${KIOSK_CONFIG.cameraHeight}`);
   const [detectionFps, setDetectionFps] = useState<number>(KIOSK_CONFIG.targetDetectionFps);
   const [capacity, setCapacity] = useState<number>(KIOSK_CONFIG.maxPeople);
-  const [threshold, setThreshold] = useState(.8);
+  const [threshold, setThreshold] = useState<number>(KIOSK_CONFIG.confidenceThreshold);
+  const [renderDpr, setRenderDpr] = useState<number>(KIOSK_CONFIG.renderPixelRatio);
   const [expected, setExpected] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [status, setStatus] = useState<'idle' | 'starting' | 'running'>('idle');
   const [batch, setBatch] = useState(false);
   const [message, setMessage] = useState('Ready. Start the webcam or choose local benchmark media.');
   const [report, setReport] = useState<VisionReport | null>(null);
-  const [renderReport, setRenderReport] = useState<RenderReport | null>(null);
+  const [renderReport, setRenderReport] = useState<RenderTelemetry | null>(null);
   const [results, setResults] = useState<(RunResult & { source: string })[]>([]);
   const [counts, setCounts] = useState({ detected: 0, visible: 0, coasting: 0 });
   const busy = status !== 'idle' || batch;
@@ -49,8 +55,8 @@ export function KioskShell() {
     if (sessionRef.current !== session) return;
     sessionRef.current = null;
     const settle = settleRef.current; settleRef.current = null;
-    const renderResult = rendererRef.current && 'getReport' in rendererRef.current
-      ? (rendererRef.current as SceneRenderer & { getReport: () => RenderReport }).getReport() : null;
+    const renderResult = renderLoopRef.current?.report() ?? null;
+    renderLoopRef.current?.stop(); renderLoopRef.current = null;
     await session.stop();
     rendererAbortRef.current?.abort();
     rendererRef.current?.dispose();
@@ -72,6 +78,7 @@ export function KioskShell() {
     const canvas = canvasRef.current!;
     surface.current = new VisionDebugSurface(canvas);
     canvas.dataset.visionReady = 'true';
+    window.__livingWorldsRunWebglBenchmark = () => renderCanvasRef.current ? runWebGLPlaceholderBenchmark(renderCanvasRef.current) : Promise.reject(new Error('Renderer canvas unavailable'));
     const stopForVisibility = () => {
       if (document.visibilityState === 'hidden') {
         generation.current++;
@@ -91,6 +98,7 @@ export function KioskShell() {
     return () => {
       mounted.current = false; invalidate();
       delete canvas.dataset.visionReady;
+      delete window.__livingWorldsRunWebglBenchmark;
       document.removeEventListener('visibilitychange', stopForVisibility);
       window.removeEventListener('pagehide', pagehide);
       const active = sessionRef.current;
@@ -113,7 +121,6 @@ export function KioskShell() {
         runtimeBaseUrl: new URL(KIOSK_CONFIG.ortAssetBaseUrl, window.location.href).href, scoreThreshold: threshold });
       const rendererAbort = new AbortController();
       rendererAbortRef.current = rendererAbort;
-      let lastRenderMs = performance.now();
       const session = new VisionSession({ source, detector, tracker, metrics,
         detectionFps, debugFps: KIOSK_CONFIG.targetRenderFps, frameLimit,
         ended: source instanceof FileVideoSource ? () => source.ended : undefined,
@@ -129,23 +136,15 @@ export function KioskShell() {
           surface.current?.paint(frame);
           countsRef.current.visible = frame.people.filter((p) => p.state === 'visible').length;
           countsRef.current.coasting = frame.people.length - countsRef.current.visible;
-          const nowMs = performance.now();
-          const renderer = rendererRef.current;
-          if (renderer) {
-            const canvas = renderCanvasRef.current;
-            if (canvas) renderer.resize({ width: Math.max(1, canvas.clientWidth), height: Math.max(1, canvas.clientHeight), pixelRatio: Math.min(window.devicePixelRatio || 1, KIOSK_CONFIG.maxPixelRatio) });
-            const snapshot: SceneSnapshot = {
-              nowMs,
-              deltaSeconds: Math.min(.1, Math.max(0, (nowMs - lastRenderMs) / 1000)),
+          const snapshot: SceneSnapshot = {
+              nowMs: performance.now(), deltaSeconds: 0,
               tracking: frame,
               world: { id: 'living-garden', dayPhase: (Date.now() % 86_400_000) / 86_400_000 },
               companions: [],
             };
-            renderer.render(snapshot);
-            lastRenderMs = nowMs;
-          }
+          renderLoopRef.current?.publish(snapshot);
         },
-        onStats: (stats) => { if (sessionRef.current === session) { setReport(stats); setCounts({ ...countsRef.current }); setRenderReport(rendererRef.current && 'getReport' in rendererRef.current ? (rendererRef.current as SceneRenderer & { getReport: () => RenderReport }).getReport() : null); } },
+        onStats: (stats) => { if (sessionRef.current === session) { setReport(stats); setCounts({ ...countsRef.current }); setRenderReport(renderLoopRef.current?.report() ?? null); } },
         onComplete: () => { void finish(session, true, `${label} complete. Only aggregate metrics remain.`); },
         onError: (error) => { void finish(session, false, error instanceof Error ? error.message : 'Vision failed'); },
       });
@@ -154,7 +153,10 @@ export function KioskShell() {
         try {
           const canvas = renderCanvasRef.current;
           if (!canvas) throw new Error('Renderer canvas is unavailable');
-          rendererRef.current = await createRenderer({ canvas, viewport: { width: Math.max(1, canvas.clientWidth), height: Math.max(1, canvas.clientHeight), pixelRatio: Math.min(window.devicePixelRatio || 1, KIOSK_CONFIG.maxPixelRatio) }, characterUrl: KIOSK_CONFIG.characterUrl, signal: rendererAbort.signal });
+          const viewport = () => ({ width: Math.max(1, canvas.clientWidth), height: Math.max(1, canvas.clientHeight), pixelRatio: Math.min(renderDpr, KIOSK_CONFIG.maxPixelRatio) });
+          rendererRef.current = await createRenderer({ canvas, viewport: viewport(), characterUrl: KIOSK_CONFIG.characterUrl, signal: rendererAbort.signal });
+          renderLoopRef.current = new IndependentRenderLoop(rendererRef.current, canvas, viewport, KIOSK_CONFIG.targetRenderFps);
+          renderLoopRef.current.start();
           await session.start();
         } catch (error) { await finish(session, false, error instanceof Error ? `${error.name}: ${error.message}` : 'Could not start vision'); }
       })();
@@ -219,6 +221,7 @@ export function KioskShell() {
         </select></label>
         <label>Track capacity<input type="number" min="1" max="100" value={capacity} onChange={(e) => setCapacity(Number(e.target.value))} /></label>
         <label>Confidence<input type="number" min="0.1" max="1" step="0.05" value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} /></label>
+        <label>Render DPR<input type="number" min="0.5" max="1.5" step="0.1" value={renderDpr} onChange={(e) => setRenderDpr(Number(e.target.value))} /></label>
         <label>Expected faces (optional)<input type="number" min="0" value={expected} onChange={(e) => setExpected(e.target.value)} /></label>
       </fieldset>
       <div className="vision-actions">
@@ -237,6 +240,9 @@ export function KioskShell() {
         <div><dt>Processing mean / p95</dt><dd>{(report?.meanInferenceMs ?? 0).toFixed(1)} / {(report?.p95InferenceMs ?? 0).toFixed(1)} ms</dd></div>
         <div><dt>Capture-to-result p95</dt><dd>{(report?.p95CaptureToResultMs ?? 0).toFixed(1)} ms</dd></div>
         <div><dt>Render FPS / frame p95</dt><dd>{(renderReport?.renderFps ?? 0).toFixed(1)} / {(renderReport?.p95FrameMs ?? 0).toFixed(1)} ms</dd></div>
+        <div><dt>rAF p50 / p95 · dropped est.</dt><dd>{(renderReport?.rafIntervalP50Ms ?? 0).toFixed(1)} / {(renderReport?.rafIntervalP95Ms ?? 0).toFixed(1)} ms · {renderReport?.droppedFramesEstimated ?? 0}</dd></div>
+        <div><dt>Active · draw calls · triangles</dt><dd>{renderReport?.activeAvatars ?? 0} · {renderReport?.drawCallsMeasured ?? 0} · {renderReport?.trianglesMeasured ?? 0}</dd></div>
+        <div><dt>Canvas pixels</dt><dd>{renderReport ? `${renderReport.canvasPixelWidth}×${renderReport.canvasPixelHeight}` : 'n/a'}</dd></div>
         <div><dt>Render memory</dt><dd>{renderReport?.jsHeapUsedMb === null || renderReport?.jsHeapUsedMb === undefined ? 'n/a' : `${renderReport.jsHeapUsedMb.toFixed(1)} MB`}</dd></div>
       </dl>
       <section className="stage vision-stage" aria-label="Mirrored vision diagnostic">

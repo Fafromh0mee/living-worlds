@@ -1,0 +1,84 @@
+import type { TrackId } from '../../shared/contracts.ts';
+
+export type CharacterClipName = 'idle' | 'walk';
+export type RootMotionPolicy = 'baked-out' | 'strip-root-position';
+
+export interface CharacterClipMap {
+  readonly idle: string | readonly string[];
+  readonly walk: string | readonly string[];
+}
+
+export interface CharacterLicense {
+  readonly name: string;
+  readonly source: string;
+  readonly attribution?: string;
+  readonly checksum?: string;
+}
+
+export interface CharacterManifestEntry {
+  readonly id: string;
+  readonly file: string;
+  readonly scale: number;
+  /** Local Euler rotation in radians; Y controls which way the character faces. */
+  readonly rotation: Readonly<{ x: number; y: number; z: number }>;
+  readonly clips: CharacterClipMap;
+  readonly rootMotion: RootMotionPolicy;
+  readonly license: CharacterLicense;
+  readonly requiredBones?: readonly string[];
+}
+
+export interface CharacterManifest {
+  readonly version: 1;
+  readonly defaultCharacterId: string;
+  readonly characters: readonly CharacterManifestEntry[];
+}
+
+export const PLACEHOLDER_CHARACTER_ID = 'placeholder';
+
+/** Local registration point. Add approved Meshy entries here without changing contracts. */
+export const CHARACTER_MANIFEST: CharacterManifest = {
+  version: 1,
+  defaultCharacterId: PLACEHOLDER_CHARACTER_ID,
+  characters: [{
+    id: PLACEHOLDER_CHARACTER_ID,
+    file: '/characters/companion.glb',
+    scale: 1,
+    rotation: { x: 0, y: 0, z: 0 },
+    clips: { idle: 'Idle', walk: 'Walk' },
+    rootMotion: 'baked-out',
+    license: { name: 'Pending Meshy asset', source: 'local placeholder' },
+  }],
+};
+
+const asClipNames = (value: string | readonly string[]) => Array.isArray(value) ? value : [value];
+
+export function validateCharacterManifest(manifest: CharacterManifest): readonly string[] {
+  const errors: string[] = [];
+  if (manifest.version !== 1) errors.push('version must be 1');
+  if (!manifest.characters.length) errors.push('characters must not be empty');
+  if (!manifest.characters.some((character) => character.id === manifest.defaultCharacterId)) errors.push('defaultCharacterId is not registered');
+  const ids = new Set<string>();
+  for (const character of manifest.characters) {
+    if (!character.id || ids.has(character.id)) errors.push(`duplicate or empty character id: ${character.id}`);
+    ids.add(character.id);
+    if (!character.file.startsWith('/') || !character.file.toLowerCase().endsWith('.glb')) errors.push(`${character.id}: file must be a local .glb path`);
+    if (!Number.isFinite(character.scale) || character.scale <= 0) errors.push(`${character.id}: scale must be positive`);
+    if (!['baked-out', 'strip-root-position'].includes(character.rootMotion)) errors.push(`${character.id}: invalid rootMotion policy`);
+    if (!character.license.name || !character.license.source) errors.push(`${character.id}: license metadata is incomplete`);
+    for (const clip of [...asClipNames(character.clips.idle), ...asClipNames(character.clips.walk)]) {
+      if (!clip.trim()) errors.push(`${character.id}: clip names must not be empty`);
+    }
+  }
+  return errors;
+}
+
+/** Stable, session-independent selection. The same TrackId always picks the same registered entry. */
+export function characterForTrack(trackId: TrackId, manifest: CharacterManifest = CHARACTER_MANIFEST): CharacterManifestEntry {
+  const entries = manifest.characters;
+  if (!entries.length) throw new Error('Character manifest has no entries');
+  let hash = 0;
+  for (let index = 0; index < trackId.length; index++) hash = ((hash << 5) - hash + trackId.charCodeAt(index)) | 0;
+  return entries[Math.abs(hash) % entries.length];
+}
+
+export function clipNames(value: string | readonly string[]): readonly string[] { return asClipNames(value); }

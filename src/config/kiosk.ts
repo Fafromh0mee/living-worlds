@@ -4,7 +4,11 @@ import type { WorldConfig } from '@/src/shared/contracts';
 export const KIOSK_CONFIG = {
   targetRenderFps: 30,
   targetDetectionFps: 15,
+  confidenceThreshold: .6,
   maxPeople: 6,
+  cameraWidth: 1280,
+  cameraHeight: 720,
+  renderPixelRatio: 1,
   trackCoastMs: 750,
   maxPixelRatio: 1.5,
   detector: 'yunet',
