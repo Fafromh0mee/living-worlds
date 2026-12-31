@@ -55,6 +55,15 @@ function setShadowFlags(root: THREE.Object3D) {
   });
 }
 
+function normalizeClips(clips: readonly THREE.AnimationClip[], entry: CharacterManifestEntry): readonly THREE.AnimationClip[] {
+  if (entry.rootMotion !== 'strip-root-position') return clips;
+  return clips.map((clip) => {
+    const copy = clip.clone();
+    copy.tracks = copy.tracks.filter((track) => !(track.name.toLowerCase().includes('hips.position') || track.name.toLowerCase().includes('root.position')));
+    return copy;
+  });
+}
+
 class CharacterRenderer implements SceneRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
@@ -84,7 +93,7 @@ class CharacterRenderer implements SceneRenderer {
     this.renderer.shadowMap.enabled = options.shadows !== false;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.setClearColor(0x10262a, 1);
+    this.renderer.setClearColor(0x10262a, options.videoBackground ? 0 : 1);
     this.scene.fog = new THREE.Fog(0x10262a, 16, 32);
     this.camera.position.set(0, 0, 20);
     this.camera.lookAt(0, 0, 0);
@@ -96,7 +105,7 @@ class CharacterRenderer implements SceneRenderer {
     key.shadow.mapSize.set(1024, 1024);
     key.shadow.camera.left = -10; key.shadow.camera.right = 10; key.shadow.camera.top = 10; key.shadow.camera.bottom = -10;
     this.scene.add(key);
-    this.environment = new LivingEnvironment(this.scene, ambient, key, options.environment);
+    this.environment = new LivingEnvironment(this.scene, ambient, key, options.videoBackground ? { ...options.environment, enabled: false } : options.environment);
     this.ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 10), new THREE.MeshStandardMaterial({ color: 0x234c45, roughness: 1 }));
     this.ground.position.set(0, -4.8, -.5);
     this.ground.receiveShadow = true;
@@ -124,7 +133,7 @@ class CharacterRenderer implements SceneRenderer {
     contactShadow.scale.set(1.2, .28, 1);
     contactShadow.position.set(0, .05, -.08);
     root.add(contactShadow);
-    const avatar: Avatar = { id: person.id, character: template.entry, root, mixer, actions, contactShadow, targetPosition: this.positionFor(person), targetScale: this.scaleFor(person),
+    const avatar: Avatar = { id: person.id, character: template.entry, root, mixer, actions, contactShadow, targetPosition: this.positionFor(person), targetScale: this.scaleFor(person, template.entry),
       targetRotation: 0, velocity: new THREE.Vector3(), life: 0, removal: null, lastSeenMs: person.lastSeenAtMs, activeAction: null };
     root.position.copy(avatar.targetPosition);
     root.scale.setScalar(.001);
@@ -133,8 +142,8 @@ class CharacterRenderer implements SceneRenderer {
     return avatar;
   }
 
-  private scaleFor(person: TrackedPerson) {
-    return clamp(person.face.height * this.worldHeight * .72 * characterForTrack(person.id).scale, .55, 2.2);
+  private scaleFor(person: TrackedPerson, character: CharacterManifestEntry = characterForTrack(person.id)) {
+    return clamp(person.face.height * this.worldHeight * .72 * character.scale, .55, 2.2);
   }
 
   private play(avatar: Avatar, name: 'idle' | 'walk', fade = .18) {
@@ -153,7 +162,7 @@ class CharacterRenderer implements SceneRenderer {
     avatar.velocity.lerp(next.clone().sub(avatar.targetPosition), clamp(delta * 8, 0, 1));
     const moving = avatar.velocity.length() > .025;
     avatar.targetPosition.copy(next);
-    avatar.targetScale = this.scaleFor(person);
+    avatar.targetScale = this.scaleFor(person, avatar.character);
     avatar.targetRotation = moving ? Math.atan2(avatar.velocity.x, Math.max(.001, Math.abs(avatar.velocity.z) + .2)) * .12 : 0;
     avatar.lastSeenMs = person.lastSeenAtMs;
     avatar.removal = null;
@@ -241,6 +250,7 @@ class CharacterRenderer implements SceneRenderer {
       vendor: String(gl.getParameter(debug?.UNMASKED_VENDOR_WEBGL ?? gl.VENDOR) ?? ''), renderer: String(gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER) ?? '') };
   }
   resetReport() { this.metrics.reset(); }
+  setVideoBackground(enabled: boolean) { this.renderer.setClearColor(0x10262a, enabled ? 0 : 1); this.environment.setEnabled(!enabled); }
 
   dispose() {
     if (this.disposed) return;
@@ -269,7 +279,7 @@ async function loadTemplate(entry: CharacterManifestEntry, overrideUrl: string, 
     const gltf = await loader.loadAsync(url);
     signal.throwIfAborted();
     setShadowFlags(gltf.scene);
-    return { object: gltf.scene, clips: gltf.animations, entry };
+    return { object: gltf.scene, clips: normalizeClips(gltf.animations, entry), entry };
   } catch (error) {
     if (signal.aborted) throw error;
     // Missing optional art is recoverable: the placeholder keeps the kiosk usable.

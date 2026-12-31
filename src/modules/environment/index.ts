@@ -64,6 +64,7 @@ export class LivingEnvironment {
   private readonly options: Required<Pick<EnvironmentOptions, 'enabled' | 'vegetation' | 'particles' | 'shadows' | 'wind' | 'quality'>>;
   private readonly shadowOpacity = { value: 1 };
   private disposed = false;
+  private enabledOverride: boolean | null = null;
   private lastClockSecond = -1;
   private cachedClockMinutes = 0;
 
@@ -97,12 +98,13 @@ export class LivingEnvironment {
     const uniformPositions = this.grassMaterial.uniforms.uAvatarPositions.value as THREE.Vector2[]; for (let i = 0; i < 8; i++) uniformPositions[i].copy(avatarPositions[i] ?? uniformPositions[i].set(999, 999));
     this.particles.visible = this.options.particles && (state === 'night' || state === 'sunset'); this.particles.rotation.y = nowMs * .00003;
     this.clouds.position.x = Math.sin(nowMs * .000015) * .8;
-    this.group.visible = this.options.enabled; this.grass.visible = this.options.vegetation;
+    this.group.visible = this.enabledOverride ?? this.options.enabled; this.grass.visible = this.options.vegetation;
     this.shadowOpacity.value = .28 + (this.key.intensity / 2.7) * .32;
     return { timeMinutes: minutes, state, shadowOpacity: this.shadowOpacity.value };
   }
 
   getShadowOpacity() { return this.shadowOpacity.value; }
+  setEnabled(enabled: boolean) { this.enabledOverride = enabled; this.group.visible = enabled; }
   dispose() { if (this.disposed) return; this.disposed = true; this.grass.geometry.dispose(); this.grassMaterial.dispose(); this.particles.geometry.dispose(); (this.particles.material as THREE.Material).dispose(); this.sky.geometry.dispose(); (this.sky.material as THREE.Material).dispose(); this.cloudGeometry.dispose(); this.cloudMaterial.dispose(); this.foreground.geometry.dispose(); (this.foreground.material as THREE.Material).dispose(); }
 }
 

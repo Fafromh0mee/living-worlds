@@ -14,6 +14,7 @@ export const KIOSK_CONFIG = {
   detector: 'yunet',
   detectorModelUrl: '/models/yunet.onnx',
   ortAssetBaseUrl: '/runtime/',
-  characterUrl: '/characters/companion.glb',
+  characterUrl: '/models/momo.glb',
+  videoBackgroundUrl: '/backgrounds/enchanted-forest.mp4',
   world: { id: 'living-garden', dayLengthHours: 24 } satisfies WorldConfig,
 } as const;

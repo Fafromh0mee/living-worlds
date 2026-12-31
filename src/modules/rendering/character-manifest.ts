@@ -34,12 +34,22 @@ export interface CharacterManifest {
 }
 
 export const PLACEHOLDER_CHARACTER_ID = 'placeholder';
+export const MOMO_CHARACTER_ID = 'momo';
 
 /** Local registration point. Add approved Meshy entries here without changing contracts. */
 export const CHARACTER_MANIFEST: CharacterManifest = {
   version: 1,
-  defaultCharacterId: PLACEHOLDER_CHARACTER_ID,
+  defaultCharacterId: MOMO_CHARACTER_ID,
   characters: [{
+    id: MOMO_CHARACTER_ID,
+    file: '/models/momo.glb',
+    scale: 1,
+    rotation: { x: 0, y: 0, z: 0 },
+    clips: { idle: 'Stand_and_Chat', walk: 'Walking' },
+    rootMotion: 'strip-root-position',
+    requiredBones: ['mixamorig:Hips', 'mixamorig:Spine', 'mixamorig:Head'],
+    license: { name: 'Local production Momo asset', source: 'public/models/momo.glb', checksum: 'd5ebb846c3457e9f207e3a2e842602f39cb578a29e61b8bb0359475e5100624e' },
+  }, {
     id: PLACEHOLDER_CHARACTER_ID,
     file: '/characters/companion.glb',
     scale: 1,
@@ -74,7 +84,8 @@ export function validateCharacterManifest(manifest: CharacterManifest): readonly
 
 /** Stable, session-independent selection. The same TrackId always picks the same registered entry. */
 export function characterForTrack(trackId: TrackId, manifest: CharacterManifest = CHARACTER_MANIFEST): CharacterManifestEntry {
-  const entries = manifest.characters;
+  const productionEntries = manifest.characters.filter((entry) => entry.id !== PLACEHOLDER_CHARACTER_ID);
+  const entries = productionEntries.length ? productionEntries : manifest.characters;
   if (!entries.length) throw new Error('Character manifest has no entries');
   let hash = 0;
   for (let index = 0; index < trackId.length; index++) hash = ((hash << 5) - hash + trackId.charCodeAt(index)) | 0;

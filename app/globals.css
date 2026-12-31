@@ -30,6 +30,8 @@ button:disabled, fieldset:disabled { opacity: .55; cursor: default; }
 .vision-stage canvas { object-fit: contain; }
 .render-stage { flex: none; width: 100%; aspect-ratio: 16 / 9; height: auto; min-height: 280px; max-height: 640px; background: radial-gradient(ellipse at 50% 90%, #34564a, #152a30 72%); }
 .render-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.render-video-background { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; }
+.render-stage canvas { z-index: 1; }
 .render-label { position: absolute; left: 16px; bottom: 12px; color: #b5c9c8; font-size: .8rem; pointer-events: none; }
 .vision-legend { margin: 0; font-size: .8rem; }
 .benchmark-results { overflow-x: auto; }

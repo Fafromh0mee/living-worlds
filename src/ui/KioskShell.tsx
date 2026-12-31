@@ -24,6 +24,7 @@ interface RunResult { report: VisionReport; renderReport: RenderTelemetry | null
 export function KioskShell() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const renderCanvasRef = useRef<HTMLCanvasElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const surface = useRef<VisionDebugSurface | null>(null);
   const rendererRef = useRef<SceneRenderer | null>(null);
   const rendererAbortRef = useRef<AbortController | null>(null);
@@ -40,6 +41,7 @@ export function KioskShell() {
   const [capacity, setCapacity] = useState<number>(KIOSK_CONFIG.maxPeople);
   const [threshold, setThreshold] = useState<number>(KIOSK_CONFIG.confidenceThreshold);
   const [renderDpr, setRenderDpr] = useState<number>(KIOSK_CONFIG.renderPixelRatio);
+  const [videoBackground, setVideoBackground] = useState(false);
   const [expected, setExpected] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [status, setStatus] = useState<'idle' | 'starting' | 'running'>('idle');
@@ -154,7 +156,7 @@ export function KioskShell() {
           const canvas = renderCanvasRef.current;
           if (!canvas) throw new Error('Renderer canvas is unavailable');
           const viewport = () => ({ width: Math.max(1, canvas.clientWidth), height: Math.max(1, canvas.clientHeight), pixelRatio: Math.min(renderDpr, KIOSK_CONFIG.maxPixelRatio) });
-          rendererRef.current = await createRenderer({ canvas, viewport: viewport(), characterUrl: KIOSK_CONFIG.characterUrl, signal: rendererAbort.signal });
+          rendererRef.current = await createRenderer({ canvas, viewport: viewport(), characterUrl: KIOSK_CONFIG.characterUrl, videoBackground, environment: { enabled: !videoBackground }, signal: rendererAbort.signal });
           renderLoopRef.current = new IndependentRenderLoop(rendererRef.current, canvas, viewport, KIOSK_CONFIG.targetRenderFps);
           renderLoopRef.current.start();
           await session.start();
@@ -222,6 +224,7 @@ export function KioskShell() {
         <label>Track capacity<input type="number" min="1" max="100" value={capacity} onChange={(e) => setCapacity(Number(e.target.value))} /></label>
         <label>Confidence<input type="number" min="0.1" max="1" step="0.05" value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} /></label>
         <label>Render DPR<input type="number" min="0.5" max="1.5" step="0.1" value={renderDpr} onChange={(e) => setRenderDpr(Number(e.target.value))} /></label>
+        <label><input type="checkbox" checked={videoBackground} onChange={(e) => setVideoBackground(e.target.checked)} /> Local video background</label>
         <label>Expected faces (optional)<input type="number" min="0" value={expected} onChange={(e) => setExpected(e.target.value)} /></label>
       </fieldset>
       <div className="vision-actions">
@@ -250,6 +253,7 @@ export function KioskShell() {
         <canvas ref={canvasRef} aria-label="Mirrored webcam or selected media with detection boxes and temporary track IDs" />
       </section>
       <section className="stage render-stage" aria-label="3D character rendering">
+        {videoBackground && <video ref={videoRef} className="render-video-background" src={KIOSK_CONFIG.videoBackgroundUrl} muted loop autoPlay playsInline onError={() => { (rendererRef.current as SceneRenderer & { setVideoBackground?: (enabled: boolean) => void })?.setVideoBackground?.(false); setVideoBackground(false); setMessage('Local video background is missing; procedural environment restored.'); }} />}
         <canvas ref={renderCanvasRef} aria-label="Three.js character stage" />
         <span className="render-label">Three.js character preview · placeholder assets</span>
       </section>
