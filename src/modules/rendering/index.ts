@@ -91,9 +91,9 @@ class CharacterRenderer implements SceneRenderer {
   private readonly metrics = new RenderMetrics();
   private readonly characterId: string | undefined;
   private readonly previewClip: string | undefined;
-  private readonly characterScale: number;
+  private characterScale: number;
   private readonly environment: LivingEnvironment;
-  private readonly environmentManualTimeMinutes: number | null;
+  private environmentManualTimeMinutes: number | null;
   private readonly environmentPositions = Array.from({ length: 8 }, () => new THREE.Vector2());
   private readonly clock = new THREE.Clock();
   private disposed = false;
@@ -345,6 +345,14 @@ class CharacterRenderer implements SceneRenderer {
   }
   resetReport() { this.metrics.reset(); }
   setVideoBackground(enabled: boolean) { this.renderer.setClearColor(0x10262a, enabled ? 0 : 1); this.environment.setEnabled(!enabled); }
+  applyOperatorSettings(settings: { characterScale?: number; dpr?: number; shadows?: boolean; background?: 'interactive' | 'video'; vegetation?: boolean; particles?: boolean; wind?: boolean; graphics?: 'low' | 'medium' | 'high'; manualTimeMinutes?: number | null; }) {
+    if (settings.characterScale !== undefined) this.characterScale = clamp(settings.characterScale, .5, 2);
+    if (settings.dpr !== undefined) this.renderer.setPixelRatio(clamp(settings.dpr, .5, 1.5));
+    if (settings.shadows !== undefined) this.renderer.shadowMap.enabled = settings.shadows;
+    if (settings.background !== undefined) this.setVideoBackground(settings.background === 'video');
+    if (settings.manualTimeMinutes !== undefined) this.environmentManualTimeMinutes = settings.manualTimeMinutes;
+    this.environment.setOptions(settings);
+  }
 
   dispose() {
     if (this.disposed) return;

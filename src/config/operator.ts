@@ -9,12 +9,17 @@ export interface OperatorSettings {
   background: 'interactive' | 'video';
   dpr: number;
   graphics: 'low' | 'medium' | 'high';
+  shadows: boolean;
+  vegetation: boolean;
+  particles: boolean;
+  wind: boolean;
+  manualTimeMinutes: number | null;
 }
 
 export const OPERATOR_STORAGE_KEY = 'living-worlds.operator.v1';
 export const DEFAULT_OPERATOR_SETTINGS: OperatorSettings = {
   cameraResolution: '1280x720', deviceId: '', detectionFps: 15, confidence: .6, capacity: 6,
-  characterScale: 1, npcEnabled: true, background: 'interactive', dpr: 1, graphics: 'medium',
+  characterScale: 1, npcEnabled: true, background: 'interactive', dpr: 1, graphics: 'medium', shadows: true, vegetation: true, particles: true, wind: true, manualTimeMinutes: null,
 };
 
 export function readOperatorSettings(): OperatorSettings {

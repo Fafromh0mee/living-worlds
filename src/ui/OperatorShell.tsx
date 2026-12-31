@@ -1,15 +1,20 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { DEFAULT_OPERATOR_SETTINGS, readOperatorSettings, writeOperatorSettings, type OperatorSettings } from '../config/operator';
+import { createOperatorId, openOperatorSync } from '../runtime/operator-sync';
 
 export function OperatorShell() {
   const [settings, setSettings] = useState<OperatorSettings>(() => readOperatorSettings());
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [connection, setConnection] = useState('waiting for experience');
+  const syncId = useRef(createOperatorId('operator'));
+  const sync = useRef<ReturnType<typeof openOperatorSync> | null>(null);
+  useEffect(() => { sync.current = openOperatorSync((message) => { if (message.type === 'heartbeat') setConnection('connected'); if (message.type === 'telemetry') setConnection(`connected · ${String(message.telemetry.camera ?? 'camera')}`); if (message.type === 'ack') setConnection(`connected · ${message.status}`); }); return () => sync.current?.close(); }, []);
   useEffect(() => { if (!navigator.mediaDevices?.enumerateDevices) return; void navigator.mediaDevices.enumerateDevices().then((items) => setDevices(items.filter((item) => item.kind === 'videoinput'))).catch(() => setDevices([])); }, []);
   const update = <K extends keyof OperatorSettings>(key: K, value: OperatorSettings[K]) => setSettings((current) => ({ ...current, [key]: value }));
-  const save = () => { writeOperatorSettings(settings); };
+  const save = () => { writeOperatorSettings(settings); sync.current?.send({ type: 'settings', id: syncId.current, at: Date.now(), settings }); };
   return <main className="operator"><header><p className="eyebrow">Living Worlds · Operator</p><h1>Experience controls</h1><p>Settings are stored locally on this kiosk. The public display only runs the experience route.</p></header>
     <fieldset className="vision-controls"><legend>Vision and presentation</legend>
       <label>Camera<select value={settings.cameraResolution} onChange={(e) => update('cameraResolution', e.target.value as OperatorSettings['cameraResolution'])}><option>640x480</option><option>1280x720</option><option>1920x1080</option></select></label>
@@ -23,7 +28,8 @@ export function OperatorShell() {
       <label>Graphics preset<select value={settings.graphics} onChange={(e) => update('graphics', e.target.value as OperatorSettings['graphics'])}><option>low</option><option>medium</option><option>high</option></select></label>
       <label>Render DPR<input type="number" min="0.5" max="1.5" step="0.05" value={settings.dpr} onChange={(e) => update('dpr', Number(e.target.value))} /></label>
     </fieldset>
-    <div className="vision-actions"><button onClick={save}>Save settings</button><button onClick={() => { setSettings(DEFAULT_OPERATOR_SETTINGS); writeOperatorSettings(DEFAULT_OPERATOR_SETTINGS); }}>Reset defaults</button><Link className="button" href="/experience">Launch experience</Link><Link className="button" href="/">Open diagnostics</Link></div>
-    <p className="vision-status">Camera and WebGL status are reported on the experience page. If a camera disconnects or WebGL is lost, restart from that page.</p>
+    <label><input type="checkbox" checked={settings.shadows} onChange={(e) => update('shadows', e.target.checked)} /> Contact shadows</label><label><input type="checkbox" checked={settings.vegetation} onChange={(e) => update('vegetation', e.target.checked)} /> Vegetation</label><label><input type="checkbox" checked={settings.particles} onChange={(e) => update('particles', e.target.checked)} /> Particles</label><label><input type="checkbox" checked={settings.wind} onChange={(e) => update('wind', e.target.checked)} /> Wind</label>
+    <div className="vision-actions"><button onClick={save}>Apply live settings</button><button onClick={() => { setSettings(DEFAULT_OPERATOR_SETTINGS); writeOperatorSettings(DEFAULT_OPERATOR_SETTINGS); sync.current?.send({ type: 'command', id: syncId.current, at: Date.now(), command: 'reset' }); }}>Reset defaults</button><button onClick={() => sync.current?.send({ type: 'command', id: syncId.current, at: Date.now(), command: 'restart' })}>Restart experience</button><Link className="button" href="/experience">Launch experience</Link><Link className="button" href="/">Open diagnostics</Link></div>
+    <p className="vision-status">Connection: {connection}. Camera/WebGL status and 2 Hz telemetry arrive from the experience window.</p>
   </main>;
 }

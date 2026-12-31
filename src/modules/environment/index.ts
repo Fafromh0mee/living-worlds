@@ -61,7 +61,7 @@ export class LivingEnvironment {
   private readonly ambient: THREE.HemisphereLight;
   private readonly key: THREE.DirectionalLight;
   private readonly fog: THREE.Fog;
-  private readonly options: Required<Pick<EnvironmentOptions, 'enabled' | 'vegetation' | 'particles' | 'shadows' | 'wind' | 'quality'>>;
+  private readonly options: { enabled: boolean; vegetation: boolean; particles: boolean; shadows: boolean; wind: boolean; quality: EnvironmentQuality };
   private readonly shadowOpacity = { value: 1 };
   private disposed = false;
   private enabledOverride: boolean | null = null;
@@ -105,6 +105,13 @@ export class LivingEnvironment {
 
   getShadowOpacity() { return this.shadowOpacity.value; }
   setEnabled(enabled: boolean) { this.enabledOverride = enabled; this.group.visible = enabled; }
+  setOptions(options: Pick<EnvironmentOptions, 'enabled' | 'vegetation' | 'particles' | 'wind' | 'quality'>) {
+    if (options.enabled !== undefined) this.options.enabled = options.enabled;
+    if (options.vegetation !== undefined) this.options.vegetation = options.vegetation;
+    if (options.particles !== undefined) this.options.particles = options.particles;
+    if (options.wind !== undefined) this.options.wind = options.wind;
+    if (options.quality !== undefined) this.options.quality = options.quality;
+  }
   dispose() { if (this.disposed) return; this.disposed = true; this.grass.geometry.dispose(); this.grassMaterial.dispose(); this.particles.geometry.dispose(); (this.particles.material as THREE.Material).dispose(); this.sky.geometry.dispose(); (this.sky.material as THREE.Material).dispose(); this.cloudGeometry.dispose(); this.cloudMaterial.dispose(); this.foreground.geometry.dispose(); (this.foreground.material as THREE.Material).dispose(); }
 }
 

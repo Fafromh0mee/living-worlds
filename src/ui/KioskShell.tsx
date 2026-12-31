@@ -17,6 +17,7 @@ import { IndependentRenderLoop } from '../runtime/render-loop';
 import { runWebGLPlaceholderBenchmark, type BrowserBenchmarkOptions } from '../modules/rendering/browser-benchmark';
 import { AdaptiveCompanionController } from '../modules/companions';
 import { DEFAULT_OPERATOR_SETTINGS, readOperatorSettings } from '../config/operator';
+import { createOperatorId, openOperatorSync } from '../runtime/operator-sync';
 
 declare global { interface Window { __livingWorldsRunWebglBenchmark?: (options?: BrowserBenchmarkOptions) => Promise<unknown> } }
 
@@ -48,6 +49,7 @@ export function KioskShell({ presentation = false }: { presentation?: boolean })
   const [videoBackground, setVideoBackground] = useState(initialSettings.background === 'video');
   const [characterScale] = useState(initialSettings.characterScale);
   const [npcEnabled] = useState(initialSettings.npcEnabled);
+  const [manualTimeMinutes, setManualTimeMinutes] = useState<number | null>(initialSettings.manualTimeMinutes);
   const [expected, setExpected] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [status, setStatus] = useState<'idle' | 'starting' | 'running'>('idle');
@@ -86,6 +88,22 @@ export function KioskShell({ presentation = false }: { presentation?: boolean })
     mounted.current = true;
     const canvas = canvasRef.current!;
     const renderCanvas = renderCanvasRef.current!;
+    const sync = presentation ? openOperatorSync((message) => {
+      if (message.type === 'settings') {
+        const next = message.settings;
+        setResolution(next.cameraResolution); setDetectionFps(next.detectionFps); setCapacity(next.capacity); setThreshold(next.confidence); setRenderDpr(next.dpr); setVideoBackground(next.background === 'video'); setManualTimeMinutes(next.manualTimeMinutes);
+        const liveRenderer = rendererRef.current as SceneRenderer & { applyOperatorSettings?: (settings: typeof next) => void };
+        liveRenderer.applyOperatorSettings?.(next);
+        sync?.send({ type: 'ack', id: createOperatorId('experience'), at: Date.now(), requestId: message.id, status: 'applied' });
+      } else if (message.type === 'command') {
+        const active = sessionRef.current;
+        if (active) void finish(active, false, message.command === 'restart' ? 'Restart requested by operator.' : 'Reset requested by operator.');
+        sync?.send({ type: 'ack', id: createOperatorId('experience'), at: Date.now(), requestId: message.id, status: 'applied' });
+      }
+    }) : null;
+    const telemetryTimer = presentation ? window.setInterval(() => {
+      sync?.send({ type: 'telemetry', id: createOperatorId('experience'), at: Date.now(), telemetry: { camera: status, activeVisitors: countsRef.current.visible, inferenceFps: report?.detectionFps ?? 0, inferenceP95Ms: report?.p95InferenceMs ?? 0, renderFps: renderReport?.renderFps ?? 0, npcCount: 0, memory: renderReport?.jsHeapUsedMb ?? null } });
+    }, 500) : null;
     surface.current = new VisionDebugSurface(canvas);
     canvas.dataset.visionReady = 'true';
     const contextLost = (event: Event) => { event.preventDefault(); const active = sessionRef.current; if (active) void finish(active, false, 'WebGL context lost. Restart the experience.'); else setMessage('WebGL context lost. Restart the experience.'); };
@@ -114,10 +132,14 @@ export function KioskShell({ presentation = false }: { presentation?: boolean })
       document.removeEventListener('visibilitychange', stopForVisibility);
       window.removeEventListener('pagehide', pagehide);
       renderCanvas.removeEventListener('webglcontextlost', contextLost);
+      if (telemetryTimer) window.clearInterval(telemetryTimer);
+      sync?.close();
       const active = sessionRef.current;
       if (active) void finish(active, false, 'Stopped');
       surface.current?.clear(); surface.current = null;
     };
+  // The experience owns one channel for its entire mounted lifetime.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finish]);
 
   function run(source: CameraSource, label: string, frameLimit?: number): Promise<RunResult> {
@@ -168,7 +190,7 @@ export function KioskShell({ presentation = false }: { presentation?: boolean })
           const canvas = renderCanvasRef.current;
           if (!canvas) throw new Error('Renderer canvas is unavailable');
           const viewport = () => ({ width: Math.max(1, canvas.clientWidth), height: Math.max(1, canvas.clientHeight), pixelRatio: Math.min(renderDpr, KIOSK_CONFIG.maxPixelRatio) });
-          rendererRef.current = await createRenderer({ canvas, viewport: viewport(), characterUrl: KIOSK_CONFIG.characterUrl, characterScale, videoBackground, environment: { enabled: !videoBackground, quality: initialSettings.graphics }, signal: rendererAbort.signal });
+          rendererRef.current = await createRenderer({ canvas, viewport: viewport(), characterUrl: KIOSK_CONFIG.characterUrl, characterScale, videoBackground, shadows: initialSettings.shadows, environment: { enabled: !videoBackground, vegetation: initialSettings.vegetation, particles: initialSettings.particles, wind: initialSettings.wind, quality: initialSettings.graphics, manualTimeMinutes }, signal: rendererAbort.signal });
           renderLoopRef.current = new IndependentRenderLoop(rendererRef.current, canvas, viewport, KIOSK_CONFIG.targetRenderFps);
           renderLoopRef.current.start();
           await session.start();
