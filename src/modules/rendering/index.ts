@@ -132,6 +132,7 @@ class CharacterRenderer implements SceneRenderer {
     this.ground.position.set(0, -4.8, -.5);
     this.ground.receiveShadow = true;
     this.scene.add(this.ground);
+    if (options.videoBackground) { this.ground.visible = false; key.castShadow = false; }
     this.resize(options.viewport);
   }
 
@@ -347,7 +348,13 @@ class CharacterRenderer implements SceneRenderer {
       vendor: String(gl.getParameter(debug?.UNMASKED_VENDOR_WEBGL ?? gl.VENDOR) ?? ''), renderer: String(gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER) ?? '') };
   }
   resetReport() { this.metrics.reset(); }
-  setVideoBackground(enabled: boolean) { this.renderer.setClearColor(0x10262a, enabled ? 0 : 1); this.environment.setEnabled(!enabled); }
+  setVideoBackground(enabled: boolean) {
+    this.renderer.setClearColor(0x10262a, enabled ? 0 : 1);
+    this.environment.setEnabled(!enabled);
+    this.ground.visible = !enabled;
+    const key = this.scene.children.find((child) => child instanceof THREE.DirectionalLight) as THREE.DirectionalLight | undefined;
+    if (key) key.castShadow = !enabled;
+  }
   applyOperatorSettings(settings: { characterScale?: number; dpr?: number; shadows?: boolean; background?: 'interactive' | 'video'; vegetation?: boolean; particles?: boolean; wind?: boolean; graphics?: 'low' | 'medium' | 'high'; manualTimeMinutes?: number | null; }) {
     if (settings.characterScale !== undefined) this.characterScale = clamp(settings.characterScale, .5, 2);
     if (settings.dpr !== undefined) this.renderer.setPixelRatio(clamp(settings.dpr, .5, 1.5));
