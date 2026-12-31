@@ -16,13 +16,15 @@ import type { SceneRenderer, SceneSnapshot } from '../shared/contracts';
 import { IndependentRenderLoop } from '../runtime/render-loop';
 import { runWebGLPlaceholderBenchmark, type BrowserBenchmarkOptions } from '../modules/rendering/browser-benchmark';
 import { AdaptiveCompanionController } from '../modules/companions';
+import { DEFAULT_OPERATOR_SETTINGS, readOperatorSettings } from '../config/operator';
 
 declare global { interface Window { __livingWorldsRunWebglBenchmark?: (options?: BrowserBenchmarkOptions) => Promise<unknown> } }
 
 interface RunConfiguration { requestedCameraResolution: string; sourceSize: { width: number; height: number } | null; detectionFps: number; capacity: number; threshold: number }
 interface RunResult { report: VisionReport; renderReport: RenderTelemetry | null; completed: boolean; configuration: RunConfiguration }
 
-export function KioskShell() {
+export function KioskShell({ presentation = false }: { presentation?: boolean }) {
+  const initialSettings = presentation ? readOperatorSettings() : DEFAULT_OPERATOR_SETTINGS;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const renderCanvasRef = useRef<HTMLCanvasElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -38,12 +40,14 @@ export function KioskShell() {
   const lastResultRef = useRef<RunResult | null>(null);
   const countsRef = useRef({ detected: 0, visible: 0, coasting: 0 });
   const mounted = useRef(true);
-  const [resolution, setResolution] = useState(`${KIOSK_CONFIG.cameraWidth}x${KIOSK_CONFIG.cameraHeight}`);
-  const [detectionFps, setDetectionFps] = useState<number>(KIOSK_CONFIG.targetDetectionFps);
-  const [capacity, setCapacity] = useState<number>(KIOSK_CONFIG.maxPeople);
-  const [threshold, setThreshold] = useState<number>(KIOSK_CONFIG.confidenceThreshold);
-  const [renderDpr, setRenderDpr] = useState<number>(KIOSK_CONFIG.renderPixelRatio);
-  const [videoBackground, setVideoBackground] = useState(false);
+  const [resolution, setResolution] = useState(initialSettings.cameraResolution);
+  const [detectionFps, setDetectionFps] = useState<number>(initialSettings.detectionFps);
+  const [capacity, setCapacity] = useState<number>(initialSettings.capacity);
+  const [threshold, setThreshold] = useState<number>(initialSettings.confidence);
+  const [renderDpr, setRenderDpr] = useState<number>(initialSettings.dpr);
+  const [videoBackground, setVideoBackground] = useState(initialSettings.background === 'video');
+  const [characterScale] = useState(initialSettings.characterScale);
+  const [npcEnabled] = useState(initialSettings.npcEnabled);
   const [expected, setExpected] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [status, setStatus] = useState<'idle' | 'starting' | 'running'>('idle');
@@ -81,8 +85,11 @@ export function KioskShell() {
   useEffect(() => {
     mounted.current = true;
     const canvas = canvasRef.current!;
+    const renderCanvas = renderCanvasRef.current!;
     surface.current = new VisionDebugSurface(canvas);
     canvas.dataset.visionReady = 'true';
+    const contextLost = (event: Event) => { event.preventDefault(); const active = sessionRef.current; if (active) void finish(active, false, 'WebGL context lost. Restart the experience.'); else setMessage('WebGL context lost. Restart the experience.'); };
+    renderCanvas.addEventListener('webglcontextlost', contextLost, { passive: false });
     window.__livingWorldsRunWebglBenchmark = (options) => renderCanvasRef.current ? runWebGLPlaceholderBenchmark(renderCanvasRef.current, options) : Promise.reject(new Error('Renderer canvas unavailable'));
     const stopForVisibility = () => {
       if (document.visibilityState === 'hidden') {
@@ -106,6 +113,7 @@ export function KioskShell() {
       delete window.__livingWorldsRunWebglBenchmark;
       document.removeEventListener('visibilitychange', stopForVisibility);
       window.removeEventListener('pagehide', pagehide);
+      renderCanvas.removeEventListener('webglcontextlost', contextLost);
       const active = sessionRef.current;
       if (active) void finish(active, false, 'Stopped');
       surface.current?.clear(); surface.current = null;
@@ -125,7 +133,7 @@ export function KioskShell() {
       const detector = new WorkerFaceDetector({ modelUrl: KIOSK_CONFIG.detectorModelUrl,
         runtimeBaseUrl: new URL(KIOSK_CONFIG.ortAssetBaseUrl, window.location.href).href, scoreThreshold: threshold });
       const rendererAbort = new AbortController();
-      companionRef.current = new AdaptiveCompanionController();
+      companionRef.current = new AdaptiveCompanionController({ enabled: npcEnabled });
       rendererAbortRef.current = rendererAbort;
       const session = new VisionSession({ source, detector, tracker, metrics,
         detectionFps, debugFps: KIOSK_CONFIG.targetRenderFps, frameLimit,
@@ -160,7 +168,7 @@ export function KioskShell() {
           const canvas = renderCanvasRef.current;
           if (!canvas) throw new Error('Renderer canvas is unavailable');
           const viewport = () => ({ width: Math.max(1, canvas.clientWidth), height: Math.max(1, canvas.clientHeight), pixelRatio: Math.min(renderDpr, KIOSK_CONFIG.maxPixelRatio) });
-          rendererRef.current = await createRenderer({ canvas, viewport: viewport(), characterUrl: KIOSK_CONFIG.characterUrl, videoBackground, environment: { enabled: !videoBackground }, signal: rendererAbort.signal });
+          rendererRef.current = await createRenderer({ canvas, viewport: viewport(), characterUrl: KIOSK_CONFIG.characterUrl, characterScale, videoBackground, environment: { enabled: !videoBackground, quality: initialSettings.graphics }, signal: rendererAbort.signal });
           renderLoopRef.current = new IndependentRenderLoop(rendererRef.current, canvas, viewport, KIOSK_CONFIG.targetRenderFps);
           renderLoopRef.current.start();
           await session.start();
@@ -173,7 +181,13 @@ export function KioskShell() {
     if (sessionRef.current || batch) return;
     generation.current++; setResults([]);
     const [width, height] = resolution.split('x').map(Number);
-    await run(new WebcamSource({ width, height, frameRate: 30 }), 'Webcam');
+    await run(new WebcamSource({ width, height, frameRate: 30, deviceId: initialSettings.deviceId || undefined }), 'Webcam');
+  }
+  async function startLocalInput(file: File) {
+    if (sessionRef.current || batch) return;
+    if (file.type.startsWith('image/')) await run(new ImageFrameSource(file), 'Local image', 35);
+    else if (file.type.startsWith('video/')) await run(new FileVideoSource(file), 'Local video');
+    else setMessage('Choose a browser-decodable image or video.');
   }
   async function benchmark() {
     if (!files.length || sessionRef.current || batch) return;
@@ -210,6 +224,17 @@ export function KioskShell() {
     && Number.isFinite(threshold) && threshold >= .1 && threshold <= 1
     && (expected === '' || (Number.isInteger(Number(expected)) && Number(expected) >= 0));
 
+  if (presentation) return (
+    <main className="experience" aria-label="Living Worlds experience">
+      {videoBackground && <video ref={videoRef} className="experience-video-background" src={KIOSK_CONFIG.videoBackgroundUrl} muted loop autoPlay playsInline onError={() => setMessage('Background video unavailable; using interactive forest.')} />}
+      <canvas ref={canvasRef} className="experience-hidden-vision" aria-hidden="true" />
+      <canvas ref={renderCanvasRef} className="experience-canvas" aria-label="Living Worlds presentation stage" />
+      {status === 'idle' && counts.visible === 0 && <div className="experience-invitation">Step into the enchanted forest</div>}
+      {status === 'idle' && <div className="experience-launch"><button onClick={() => void startCamera()}>Start experience</button><label>Use local test input<input type="file" accept="image/*,video/*" onChange={(event) => { const selected = Array.from(event.target.files ?? []); setFiles(selected); event.target.value = ''; if (selected[0]) void startLocalInput(selected[0]); }} /></label><a href="/operator">Operator controls</a></div>}
+      {status !== 'idle' && <div className="experience-status" role="status">{message}</div>}
+    </main>
+  );
+
   return (
     <main className="kiosk">
       <header>
@@ -219,7 +244,7 @@ export function KioskShell() {
       </header>
       <fieldset className="vision-controls" disabled={busy}>
         <legend>Capture &amp; inference</legend>
-        <label>Camera resolution<select value={resolution} onChange={(e) => setResolution(e.target.value)}>
+        <label>Camera resolution<select value={resolution} onChange={(e) => setResolution(e.target.value as '640x480' | '1280x720' | '1920x1080')}>
           <option value="640x480">640 × 480</option><option value="1280x720">1280 × 720</option><option value="1920x1080">1920 × 1080</option>
         </select></label>
         <label>Detection target<select value={detectionFps} onChange={(e) => setDetectionFps(Number(e.target.value))}>

@@ -91,6 +91,7 @@ class CharacterRenderer implements SceneRenderer {
   private readonly metrics = new RenderMetrics();
   private readonly characterId: string | undefined;
   private readonly previewClip: string | undefined;
+  private readonly characterScale: number;
   private readonly environment: LivingEnvironment;
   private readonly environmentManualTimeMinutes: number | null;
   private readonly environmentPositions = Array.from({ length: 8 }, () => new THREE.Vector2());
@@ -104,6 +105,7 @@ class CharacterRenderer implements SceneRenderer {
     this.canvas = options.canvas;
     this.characterId = options.characterId;
     this.previewClip = options.previewClip;
+    this.characterScale = clamp(options.characterScale ?? 1, .5, 2);
     this.environmentManualTimeMinutes = options.environment?.manualTimeMinutes ?? null;
     this.templates = templates;
     this.renderer = new THREE.WebGLRenderer({ canvas: options.canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -174,7 +176,7 @@ class CharacterRenderer implements SceneRenderer {
   }
 
   private scaleFor(person: TrackedPerson, character: CharacterManifestEntry = characterForTrack(person.id)) {
-    return clamp(person.face.height * this.worldHeight * .72 * character.scale, .55, 2.2);
+    return clamp(person.face.height * this.worldHeight * .72 * character.scale * this.characterScale, .55, 2.2);
   }
 
   private play(avatar: Avatar, name: 'idle' | 'walk', fade = .18) {

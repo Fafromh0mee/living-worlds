@@ -117,6 +117,7 @@ export interface RendererOptions {
   readonly shadows?: boolean;
   readonly videoBackground?: boolean;
   readonly previewClip?: string;
+  readonly characterScale?: number;
   readonly environment?: {
     readonly enabled?: boolean; readonly vegetation?: boolean; readonly particles?: boolean; readonly wind?: boolean;
     readonly quality?: 'low' | 'medium' | 'high'; readonly manualTimeMinutes?: number | null;
