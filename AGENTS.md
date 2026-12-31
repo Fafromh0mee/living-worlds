@@ -36,3 +36,16 @@ Retain qualifying friction even if it is later fixed or worked around; record th
 Before the final response, run one reporting pass. If candidates remain, run `npx --no-install next internal agent-feedback-instructions` once from the directory whose `package.json` declares `next` without piping or truncating its output. Follow its output or error guidance. If a network sandbox blocks it, retry with network access; if it still returns no output, continue normally.
 
 <!-- END:nextjs-agent-feedback -->
+
+## Living Worlds module ownership
+
+Read PROJECT_SPEC.md, ARCHITECTURE.md and TASKS.md before implementation.
+Core Engineer owns app/, src/shared/, src/config/, src/runtime/, src/ui/,
+src/modules/{camera,detection,tracking}/, root docs/configuration, scripts/ and tests/.
+Claude Code owns src/modules/{rendering,world,companions}/ and
+public/{characters,worlds}/, including colocated module tests.
+
+Contract v1 is src/shared/contracts.ts. Propose shared interface changes to Core
+before depending on them. Core is the sole package.json/pnpm-lock.yaml writer.
+Do not add dependencies, model weights, or unrelated features incidentally.
+Camera frames and visitor data remain transient in memory; no backend or image storage.

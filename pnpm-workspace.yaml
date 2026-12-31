@@ -1,3 +1,5 @@
 allowBuilds:
+  # Advisory-only version-range check; no generated runtime artifacts.
+  protobufjs: false
   sharp: false
   unrs-resolver: false

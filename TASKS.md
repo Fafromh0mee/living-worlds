@@ -1,0 +1,39 @@
+# Tasks and ownership
+
+P0 = implementation prerequisite; P1 = event readiness; P2 = optional improvement.
+Checkboxes indicate delivered work, not merely architectural decisions.
+
+| Priority | Owner | Task | Acceptance / dependencies |
+| --- | --- | --- | --- |
+| P0 | Core | [x] Scaffold and docs | Next.js shell, static export, no added dependencies |
+| P0 | Core | [x] Shared contract v1 | Typed camera/detector/tracker/world/companion/renderer ports |
+| P0 | Core | [x] Coordinate boundary | Mirroring, clipping, invalid-input tests |
+| P0 | Core | [x] Commands and preview | Lint, typecheck, native tests, build, loopback static host |
+| P0 | Core | [x] Pin implementation dependencies | three 0.188.0, @types/three 0.188.0 (dev), onnxruntime-web 1.31.1 with bundled types; adapters pending |
+| P0 | Core | [ ] Acquire and validate YuNet | Approved license/checksum, ORT WASM parity, model-specific decode/NMS fixtures |
+| P0 | Core | [ ] Camera and inference worker | Operator permission, abort/restart, one frame in flight, cleanup, no persistence |
+| P0 | Core | [ ] Multi-person tracker | Spatial association, unique temporary IDs, smoothing, 750ms expiry, crossings/stalls tests |
+| P0 | Claude Code | [ ] Three.js renderer | createRenderer contract, synthetic tracking, independent GLB rigs, resize/dispose/abort |
+| P0 | Claude Code | [ ] Single living garden | createWorld contract, continuous real-time dayPhase, injected-clock tests |
+| P0 | Claude Code | [ ] Adaptive companions | createCompanions contract, proximity/motion/dwell transitions, cooldowns, expired-target cleanup |
+| P0 | Core | [ ] Runtime composition | Connect Claude factories; single loop, independent inference, no React frame churn |
+| P1 | Core | [ ] Operator lifecycle UI | Start/stop, denied camera, missing model, hidden tab, WebGL failure/retry |
+| P1 | Claude Code | [ ] Visual and resource budget | Rig/clip manifest, idle fallback, bounded scene resources, reduced quality settings |
+| P1 | Core + Claude Code | [ ] Integration acceptance | Core owns harness; Claude fixes owned modules; mirror/aspect/occlusion/cleanup checks |
+| P1 | Core | [ ] Offline release package | All assets local, checksums/licenses, cold restart with internet disconnected |
+| P1 | Core + Claude Code | [ ] Hardware soak and tuning | Core captures aggregate timing only; Claude tunes visuals; 30-min FPS/latency/memory evidence |
+| P2 | Core | [ ] Evaluate optional MoveNet | Only if body-pose interactions justify dependency/model costs; new contract proposal first |
+| P2 | Core | [ ] Evaluate GPU inference / PWA | Only after WASM performance and loopback deployment measurements |
+
+## Parallel starting points
+
+Claude can implement its three factories immediately against synthetic contract-v1
+snapshots, without touching the shell or tracker. Core can implement camera/detection
+and tracking independently. Integrate once each factory's lifecycle and synthetic
+fixtures pass. No other agents are launched by this scaffold task.
+
+## Definition of done for the product
+
+All P0 and P1 gates satisfy PROJECT_SPEC.md on the actual kiosk. Record hardware,
+browser, camera resolution, participant count, FPS/latency, offline results and known
+tracking limitations. The scaffold alone does not satisfy this definition.
