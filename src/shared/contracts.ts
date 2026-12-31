@@ -111,6 +111,8 @@ export interface RendererOptions {
   readonly viewport: ViewportSize;
   readonly characterUrl: string;
   readonly signal: AbortSignal;
+  readonly characterId?: string;
+  readonly shadows?: boolean;
 }
 export interface SceneRenderer {
   /** Runtime owns requestAnimationFrame; renderer must not create another loop. */

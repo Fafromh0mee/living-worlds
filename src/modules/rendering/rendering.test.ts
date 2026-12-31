@@ -11,7 +11,20 @@ test('render metrics computes percentiles and browser memory is optional', () =>
   assert.equal(report.frames, 3);
   assert.equal(report.p50FrameMs, 20);
   assert.equal(report.p95FrameMs, 30);
+  assert.equal(report.p99FrameMs, 30);
   assert.equal(report.peakAvatars, 2);
+  assert.equal(report.elapsedSeconds, .048);
+});
+
+test('render FPS starts at first sample and reset starts a new interval', () => {
+  const metrics = new RenderMetrics();
+  metrics.record(4, 1, 1000); metrics.record(4, 1, 1100);
+  assert.equal(metrics.report(1).elapsedSeconds, .1);
+  assert.equal(metrics.report(1).renderFps, 20);
+  metrics.reset();
+  metrics.record(4, 1, 5000); metrics.record(4, 1, 5100);
+  assert.equal(metrics.report(1).elapsedSeconds, .1);
+  assert.equal(metrics.report(1).renderFps, 20);
 });
 
 test('mock benchmark covers requested crowd sizes with bounded reports', () => {

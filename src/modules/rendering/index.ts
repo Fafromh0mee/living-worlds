@@ -63,6 +63,7 @@ class CharacterRenderer implements SceneRenderer {
   private readonly templates: ReadonlyMap<string, CharacterTemplate>;
   private readonly ground: THREE.Mesh;
   private readonly metrics = new RenderMetrics();
+  private readonly characterId: string | undefined;
   private readonly clock = new THREE.Clock();
   private disposed = false;
   private lastNow = 0;
@@ -71,10 +72,11 @@ class CharacterRenderer implements SceneRenderer {
 
   constructor(options: RendererOptions, templates: ReadonlyMap<string, CharacterTemplate>) {
     this.canvas = options.canvas;
+    this.characterId = options.characterId;
     this.templates = templates;
     this.renderer = new THREE.WebGLRenderer({ canvas: options.canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(clamp(options.viewport.pixelRatio, .5, 1.5));
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = options.shadows !== false;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.setClearColor(0x10262a, 1);
@@ -105,7 +107,7 @@ class CharacterRenderer implements SceneRenderer {
   private createAvatar(person: TrackedPerson): Avatar {
     const root = new THREE.Group();
     root.name = `avatar-${person.id}`;
-    const template = this.templates.get(characterForTrack(person.id).id) ?? this.templates.values().next().value!;
+    const template = this.templates.get(this.characterId ?? characterForTrack(person.id).id) ?? this.templates.values().next().value!;
     const cloned = cloneSkeleton(template.object);
     cloned.rotation.set(template.entry.rotation.x, template.entry.rotation.y, template.entry.rotation.z);
     root.add(cloned);
@@ -189,6 +191,8 @@ class CharacterRenderer implements SceneRenderer {
   private disposeAvatar(avatar: Avatar) {
     avatar.mixer?.stopAllAction();
     avatar.root.removeFromParent();
+    avatar.contactShadow.geometry.dispose();
+    (avatar.contactShadow.material as THREE.Material).dispose();
   }
 
   private disposeTemplate(template: CharacterTemplate) {
@@ -218,7 +222,14 @@ class CharacterRenderer implements SceneRenderer {
   }
 
   getReport() { return this.metrics.report(this.avatars.size); }
-  getRenderInfo() { return { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, canvasWidth: this.canvas.width, canvasHeight: this.canvas.height }; }
+  getRenderInfo() {
+    const gl = this.renderer.getContext();
+    const debug = gl.getExtension('WEBGL_debug_renderer_info') as { UNMASKED_VENDOR_WEBGL: number; UNMASKED_RENDERER_WEBGL: number } | null;
+    return { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures, canvasWidth: this.canvas.width, canvasHeight: this.canvas.height,
+      vendor: String(gl.getParameter(debug?.UNMASKED_VENDOR_WEBGL ?? gl.VENDOR) ?? ''), renderer: String(gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER) ?? '') };
+  }
+  resetReport() { this.metrics.reset(); }
 
   dispose() {
     if (this.disposed) return;

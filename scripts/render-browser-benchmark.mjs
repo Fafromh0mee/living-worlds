@@ -14,7 +14,10 @@ for (let attempt = 0; attempt < 20; attempt++) {
     throw new Error(`WebGL benchmark hook unavailable after page load: ${JSON.stringify(state.result?.value)}`);
   }
 }
-const result = await send('Runtime.evaluate', { expression: 'window.__livingWorldsRunWebglBenchmark()', awaitPromise: true, returnByValue: true });
+const warmupMs = Number(process.env.RENDER_WARMUP_MS ?? 1000);
+const measureMs = Number(process.env.RENDER_MEASURE_MS ?? 3000);
+const expression = `window.__livingWorldsRunWebglBenchmark({warmupMs:${warmupMs},measureMs:${measureMs}})`;
+const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
 if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text || 'browser evaluation failed');
 const rows = result.result.value;
 console.log(JSON.stringify({ basis: 'measured browser WebGL placeholder loop', rows }, null, 2));

@@ -14,9 +14,9 @@ import { createRenderer } from '../modules/rendering';
 import type { RenderTelemetry } from '../runtime/render-loop';
 import type { SceneRenderer, SceneSnapshot } from '../shared/contracts';
 import { IndependentRenderLoop } from '../runtime/render-loop';
-import { runWebGLPlaceholderBenchmark } from '../modules/rendering/browser-benchmark';
+import { runWebGLPlaceholderBenchmark, type BrowserBenchmarkOptions } from '../modules/rendering/browser-benchmark';
 
-declare global { interface Window { __livingWorldsRunWebglBenchmark?: () => Promise<unknown> } }
+declare global { interface Window { __livingWorldsRunWebglBenchmark?: (options?: BrowserBenchmarkOptions) => Promise<unknown> } }
 
 interface RunConfiguration { requestedCameraResolution: string; sourceSize: { width: number; height: number } | null; detectionFps: number; capacity: number; threshold: number }
 interface RunResult { report: VisionReport; renderReport: RenderTelemetry | null; completed: boolean; configuration: RunConfiguration }
@@ -78,7 +78,7 @@ export function KioskShell() {
     const canvas = canvasRef.current!;
     surface.current = new VisionDebugSurface(canvas);
     canvas.dataset.visionReady = 'true';
-    window.__livingWorldsRunWebglBenchmark = () => renderCanvasRef.current ? runWebGLPlaceholderBenchmark(renderCanvasRef.current) : Promise.reject(new Error('Renderer canvas unavailable'));
+    window.__livingWorldsRunWebglBenchmark = (options) => renderCanvasRef.current ? runWebGLPlaceholderBenchmark(renderCanvasRef.current, options) : Promise.reject(new Error('Renderer canvas unavailable'));
     const stopForVisibility = () => {
       if (document.visibilityState === 'hidden') {
         generation.current++;
@@ -241,6 +241,7 @@ export function KioskShell() {
         <div><dt>Capture-to-result p95</dt><dd>{(report?.p95CaptureToResultMs ?? 0).toFixed(1)} ms</dd></div>
         <div><dt>Render FPS / frame p95</dt><dd>{(renderReport?.renderFps ?? 0).toFixed(1)} / {(renderReport?.p95FrameMs ?? 0).toFixed(1)} ms</dd></div>
         <div><dt>rAF p50 / p95 · dropped est.</dt><dd>{(renderReport?.rafIntervalP50Ms ?? 0).toFixed(1)} / {(renderReport?.rafIntervalP95Ms ?? 0).toFixed(1)} ms · {renderReport?.droppedFramesEstimated ?? 0}</dd></div>
+        <div><dt>Render / rAF FPS</dt><dd>{(renderReport?.renderFps ?? 0).toFixed(1)} / {(renderReport?.rafFps ?? 0).toFixed(1)}</dd></div>
         <div><dt>Active · draw calls · triangles</dt><dd>{renderReport?.activeAvatars ?? 0} · {renderReport?.drawCallsMeasured ?? 0} · {renderReport?.trianglesMeasured ?? 0}</dd></div>
         <div><dt>Canvas pixels</dt><dd>{renderReport ? `${renderReport.canvasPixelWidth}×${renderReport.canvasPixelHeight}` : 'n/a'}</dd></div>
         <div><dt>Render memory</dt><dd>{renderReport?.jsHeapUsedMb === null || renderReport?.jsHeapUsedMb === undefined ? 'n/a' : `${renderReport.jsHeapUsedMb.toFixed(1)} MB`}</dd></div>
