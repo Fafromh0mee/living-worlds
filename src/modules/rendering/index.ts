@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
-import type { RendererFactory, RendererOptions, SceneRenderer, SceneSnapshot, TrackId, TrackedPerson, ViewportSize } from '../../shared/contracts.ts';
+import type { CompanionState, RendererFactory, RendererOptions, SceneRenderer, SceneSnapshot, TrackId, TrackedPerson, ViewportSize } from '../../shared/contracts.ts';
 import { RenderMetrics } from './metrics.ts';
 import { CHARACTER_MANIFEST, characterForTrack, MIXED_CHARACTER_ID, validateCharacterManifest, type CharacterManifestEntry } from './character-manifest.ts';
 import { LivingEnvironment } from '../environment/index.ts';
@@ -38,6 +38,7 @@ interface Avatar {
 }
 
 interface CharacterTemplate { object: THREE.Object3D; clips: readonly THREE.AnimationClip[]; entry: CharacterManifestEntry }
+interface NpcAvatar { readonly id: string; readonly root: THREE.Group; readonly mixer: THREE.AnimationMixer | null; readonly actions: Map<string, THREE.AnimationAction>; activeAction: THREE.AnimationAction | null; target: THREE.Vector3; scale: number; facingYaw: number }
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const damp = (current: number, target: number, lambda: number, delta: number) => current + (target - current) * (1 - Math.exp(-lambda * delta));
@@ -84,6 +85,7 @@ class CharacterRenderer implements SceneRenderer {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.OrthographicCamera(-5, 5, 5, -5, .1, 100);
   private readonly avatars = new Map<TrackId, Avatar>();
+  private readonly npcs = new Map<string, NpcAvatar>();
   private readonly templates: ReadonlyMap<string, CharacterTemplate>;
   private readonly ground: THREE.Mesh;
   private readonly metrics = new RenderMetrics();
@@ -187,6 +189,47 @@ class CharacterRenderer implements SceneRenderer {
     avatar.activeClipName = action.getClip().name;
   }
 
+  private playNpc(npc: NpcAvatar, character: CharacterManifestEntry, name: 'idle' | 'walk' | 'greet', fade = .3) {
+    if (!npc.mixer || !npc.actions.size) return;
+    const configured = name === 'greet' ? character.clips.idle : character.clips[name];
+    const names = (Array.isArray(configured) ? configured : [configured]).map((value) => value.toLowerCase());
+    const action = [...npc.actions.entries()].find(([key]) => names.includes(key) || key.includes(name))?.[1] ?? npc.actions.values().next().value as THREE.AnimationAction | undefined;
+    if (!action || action === npc.activeAction) return;
+    action.reset().fadeIn(fade).play();
+    for (const other of npc.actions.values()) if (other !== action) other.fadeOut(fade);
+    npc.activeAction = action;
+  }
+
+  private createNpc(state: CompanionState): NpcAvatar | null {
+    const entry = CHARACTER_MANIFEST.characters.find((candidate) => candidate.id === state.characterId) ?? CHARACTER_MANIFEST.characters.find((candidate) => candidate.id === 'bloom');
+    const template = entry ? this.templates.get(entry.id) : undefined;
+    if (!entry || !template) return null;
+    const root = new THREE.Group(); root.name = state.id;
+    const cloned = cloneSkeleton(template.object); cloned.rotation.set(entry.rotation.x, entry.rotation.y, entry.rotation.z); root.add(cloned);
+    const mixer = template.clips.length ? new THREE.AnimationMixer(cloned) : null;
+    const actions = new Map<string, THREE.AnimationAction>(); if (mixer) for (const clip of template.clips) actions.set(clip.name.toLowerCase(), mixer.clipAction(clip));
+    const npc: NpcAvatar = { id: state.id, root, mixer, actions, activeAction: null, target: new THREE.Vector3(), scale: state.scale ?? 1.3, facingYaw: 0 };
+    this.scene.add(root); this.playNpc(npc, entry, 'idle', 0); return npc;
+  }
+
+  private updateNpc(state: CompanionState, delta: number) {
+    const npc = this.npcs.get(state.id) ?? this.createNpc(state);
+    if (!npc) return;
+    this.npcs.set(state.id, npc);
+    const entry = CHARACTER_MANIFEST.characters.find((candidate) => candidate.id === state.characterId) ?? CHARACTER_MANIFEST.characters.find((candidate) => candidate.id === 'bloom')!;
+    npc.target.set((state.position.x - .5) * this.worldWidth, (.5 - state.position.y) * this.worldHeight, .12);
+    const direction = npc.target.x - npc.root.position.x;
+    if (Math.abs(direction) > .01) npc.facingYaw = damp(npc.facingYaw, direction < 0 ? .35 : -.35, 7, delta);
+    npc.root.rotation.z = npc.facingYaw;
+    npc.root.position.lerp(npc.target, 1 - Math.exp(-7 * delta));
+    npc.root.scale.setScalar(damp(npc.root.scale.x || .001, npc.scale, 10, delta));
+    if (state.behavior === 'approach' || state.behavior === 'wander' || state.behavior === 'exit') this.playNpc(npc, entry, 'walk', .3);
+    else if (state.behavior === 'greet') this.playNpc(npc, entry, 'greet', .3);
+    else this.playNpc(npc, entry, 'idle', .3);
+    if (npc.mixer) npc.mixer.update(Math.min(.1, Math.max(0, delta)));
+    if (state.behavior === 'exit' && (state.position.x < -.15 || state.position.x > 1.15)) { npc.root.removeFromParent(); this.npcs.delete(state.id); }
+  }
+
   private updateAvatar(avatar: Avatar, person: TrackedPerson, snapshot: SceneSnapshot, delta: number) {
     const next = this.positionFor(person);
     if (snapshot.tracking.frameId !== avatar.lastObservationFrameId) {
@@ -244,6 +287,9 @@ class CharacterRenderer implements SceneRenderer {
       avatar.root.position.y -= delta * .35;
       if (progress >= 1) { this.disposeAvatar(avatar); this.avatars.delete(id); }
     }
+    const companionIds = new Set(snapshot.companions.map((companion) => companion.id));
+    for (const companion of snapshot.companions) this.updateNpc(companion, delta);
+    for (const [id, npc] of this.npcs) if (!companionIds.has(id)) { npc.root.removeFromParent(); this.npcs.delete(id); }
     for (let index = 0; index < this.environmentPositions.length; index++) this.environmentPositions[index].set(999, 999);
     let positionIndex = 0;
     for (const avatar of this.avatars.values()) { if (positionIndex >= this.environmentPositions.length) break; this.environmentPositions[positionIndex++].set(avatar.root.position.x, 0); }
@@ -303,6 +349,8 @@ class CharacterRenderer implements SceneRenderer {
     this.disposed = true;
     for (const avatar of this.avatars.values()) this.disposeAvatar(avatar);
     this.avatars.clear();
+    for (const npc of this.npcs.values()) { npc.mixer?.stopAllAction(); npc.root.removeFromParent(); }
+    this.npcs.clear();
     for (const template of this.templates.values()) this.disposeTemplate(template);
     this.environment.dispose();
     this.ground.geometry.dispose();

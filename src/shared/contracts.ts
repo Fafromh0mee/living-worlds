@@ -89,9 +89,11 @@ export interface WorldController {
 export interface CompanionState {
   readonly id: string;
   readonly targetTrackId: TrackId | null;
-  readonly behavior: 'idle' | 'approach' | 'follow' | 'wave' | 'rest';
+  readonly behavior: 'idle' | 'approach' | 'follow' | 'wave' | 'rest' | 'wander' | 'greet' | 'companion' | 'exit';
   /** Mirrored normalized stage position, independent of camera imagery. */
   readonly position: Point2;
+  readonly characterId?: string;
+  readonly scale?: number;
 }
 export interface CompanionController {
   update(tracking: TrackingFrame, world: WorldState, deltaSeconds: number): readonly CompanionState[];

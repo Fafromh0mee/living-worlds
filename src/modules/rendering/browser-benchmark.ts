@@ -2,12 +2,14 @@ import type { SceneSnapshot, TrackedPerson, TrackingFrame } from '../../shared/c
 import { IndependentRenderLoop } from '../../runtime/render-loop.ts';
 import { createRenderer } from './index.ts';
 import { CHARACTER_MANIFEST, MIXED_CHARACTER_ID } from './character-manifest.ts';
+import { AdaptiveCompanionController } from '../companions/index.ts';
 
 export interface BrowserBenchmarkOptions {
   readonly counts?: readonly number[]; readonly warmupMs?: number; readonly measureMs?: number; readonly dpr?: number;
   readonly shadows?: boolean; readonly targetFps?: 30 | 60 | 'uncapped'; readonly characterId?: string;
   readonly environment?: boolean; readonly vegetation?: boolean; readonly particles?: boolean; readonly wind?: boolean; readonly quality?: 'low' | 'medium' | 'high'; readonly manualTimeMinutes?: number | null; readonly animationMode?: 'idle' | 'walk'; readonly previewClip?: string;
   readonly stageWidth?: number; readonly stageHeight?: number;
+  readonly npcEnabled?: boolean;
 }
 export interface BrowserBenchmarkRow {
   count: number; characterId: string; animationMode: 'idle' | 'walk'; environmentEnabled: boolean; vegetation: boolean; particles: boolean; wind: boolean; quality: 'low' | 'medium' | 'high'; shadows: boolean; dpr: number; targetFps: 30 | 60 | 'uncapped'; warmupMs: number; measureMs: number;
@@ -29,8 +31,10 @@ export async function runWebGLPlaceholderBenchmark(canvas: HTMLCanvasElement, op
     const viewport = () => ({ width: stageWidth, height: stageHeight, pixelRatio: dpr });
     const renderer = await createRenderer({ canvas, viewport: viewport(), characterUrl: '', characterId: characterId === MIXED_CHARACTER_ID ? MIXED_CHARACTER_ID : characterId, previewClip: options.previewClip, shadows, environment: { enabled: options.environment !== false, vegetation: options.vegetation !== false, particles: options.particles !== false, wind: options.wind !== false, quality: options.quality ?? 'medium', manualTimeMinutes: options.manualTimeMinutes ?? null }, signal: abort.signal });
     const loop = new IndependentRenderLoop(renderer, canvas, viewport, targetFps);
-    loop.publish({ nowMs: performance.now(), deltaSeconds: 0, tracking: makeFrame(count, 0, animationMode), world: { id: 'living-garden', dayPhase: .5 }, companions: [] } satisfies SceneSnapshot);
-    const started = performance.now(); const publish = window.setInterval(() => { const phase = (performance.now() - started) / 1000; loop.publish({ nowMs: performance.now(), deltaSeconds: .1, tracking: makeFrame(count, phase, animationMode), world: { id: 'living-garden', dayPhase: .5 }, companions: [] } satisfies SceneSnapshot); }, 100);
+    const companions = new AdaptiveCompanionController({ enabled: options.npcEnabled === true });
+    const initialTracking = makeFrame(count, 0, animationMode);
+    loop.publish({ nowMs: performance.now(), deltaSeconds: 0, tracking: initialTracking, world: { id: 'living-garden', dayPhase: .5 }, companions: companions.update(initialTracking, { id: 'living-garden', dayPhase: .5 }, 0) } satisfies SceneSnapshot);
+    const started = performance.now(); const publish = window.setInterval(() => { const phase = (performance.now() - started) / 1000; const tracking = makeFrame(count, phase, animationMode); loop.publish({ nowMs: performance.now(), deltaSeconds: .1, tracking, world: { id: 'living-garden', dayPhase: .5 }, companions: companions.update(tracking, { id: 'living-garden', dayPhase: .5 }, .1) } satisfies SceneSnapshot); }, 100);
     loop.start(); await new Promise<void>((resolve) => window.setTimeout(resolve, warmupMs)); loop.resetTelemetry();
     await new Promise<void>((resolve) => window.setTimeout(resolve, measureMs));
     const report = loop.report(); window.clearInterval(publish); loop.stop(); renderer.dispose(); abort.abort();

@@ -15,6 +15,7 @@ import type { RenderTelemetry } from '../runtime/render-loop';
 import type { SceneRenderer, SceneSnapshot } from '../shared/contracts';
 import { IndependentRenderLoop } from '../runtime/render-loop';
 import { runWebGLPlaceholderBenchmark, type BrowserBenchmarkOptions } from '../modules/rendering/browser-benchmark';
+import { AdaptiveCompanionController } from '../modules/companions';
 
 declare global { interface Window { __livingWorldsRunWebglBenchmark?: (options?: BrowserBenchmarkOptions) => Promise<unknown> } }
 
@@ -30,6 +31,7 @@ export function KioskShell() {
   const rendererAbortRef = useRef<AbortController | null>(null);
   const sessionRef = useRef<VisionSession | null>(null);
   const renderLoopRef = useRef<IndependentRenderLoop | null>(null);
+  const companionRef = useRef<AdaptiveCompanionController | null>(null);
   const settleRef = useRef<((result: RunResult) => void) | null>(null);
   const generation = useRef(0);
   const configurationRef = useRef<RunConfiguration | null>(null);
@@ -60,6 +62,7 @@ export function KioskShell() {
     const renderResult = renderLoopRef.current?.report() ?? null;
     renderLoopRef.current?.stop(); renderLoopRef.current = null;
     await session.stop();
+    companionRef.current?.reset(); companionRef.current = null;
     rendererAbortRef.current?.abort();
     rendererRef.current?.dispose();
     rendererRef.current = null;
@@ -122,6 +125,7 @@ export function KioskShell() {
       const detector = new WorkerFaceDetector({ modelUrl: KIOSK_CONFIG.detectorModelUrl,
         runtimeBaseUrl: new URL(KIOSK_CONFIG.ortAssetBaseUrl, window.location.href).href, scoreThreshold: threshold });
       const rendererAbort = new AbortController();
+      companionRef.current = new AdaptiveCompanionController();
       rendererAbortRef.current = rendererAbort;
       const session = new VisionSession({ source, detector, tracker, metrics,
         detectionFps, debugFps: KIOSK_CONFIG.targetRenderFps, frameLimit,
@@ -142,7 +146,7 @@ export function KioskShell() {
               nowMs: performance.now(), deltaSeconds: 0,
               tracking: frame,
               world: { id: 'living-garden', dayPhase: (Date.now() % 86_400_000) / 86_400_000 },
-              companions: [],
+              companions: companionRef.current?.update(frame, { id: 'living-garden', dayPhase: (Date.now() % 86_400_000) / 86_400_000 }, 1 / KIOSK_CONFIG.targetRenderFps) ?? [],
             };
           renderLoopRef.current?.publish(snapshot);
         },
