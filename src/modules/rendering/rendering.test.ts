@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { RenderMetrics } from './metrics.ts';
+import { runMockAvatarBenchmark } from './mock-benchmark.ts';
+
+test('render metrics computes percentiles and browser memory is optional', () => {
+  const metrics = new RenderMetrics();
+  metrics.begin(0);
+  metrics.record(10, 1, 16); metrics.record(20, 2, 32); metrics.record(30, 2, 48);
+  const report = metrics.report(3);
+  assert.equal(report.frames, 3);
+  assert.equal(report.p50FrameMs, 20);
+  assert.equal(report.p95FrameMs, 30);
+  assert.equal(report.peakAvatars, 2);
+});
+
+test('mock benchmark covers requested crowd sizes with bounded reports', () => {
+  const reports = runMockAvatarBenchmark([1, 5, 10, 20, 50], 12);
+  assert.deepEqual(reports.map((report) => report.avatars), [1, 5, 10, 20, 50]);
+  assert.ok(reports.every((report) => report.frames === 12 && report.peakAvatars === report.avatars));
+  assert.ok(reports.every((report) => report.p50FrameMs >= 0 && report.p95FrameMs >= report.p50FrameMs));
+  assert.throws(() => runMockAvatarBenchmark([], 1), RangeError);
+});

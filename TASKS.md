@@ -14,12 +14,12 @@ Checkboxes indicate delivered work, not merely architectural decisions.
 | P0 | Core | [x] Camera and inference worker | Configurable capture, abort/retry, local WASM, one frame in flight; synthetic camera browser tests |
 | P0 | Core | [x] Multi-person tracker | Spatial association, temporary IDs, position/scale smoothing, lifecycle/stall/expiry tests; ambiguous crossings remain a limitation |
 | P0 | Core | [x] Local media crowd benchmark | Image batches + realtime prerecorded video, bounded aggregate metrics, optional dependency-free Chrome harness |
-| P0 | Claude Code | [ ] Three.js renderer | createRenderer contract, synthetic tracking, independent GLB rigs, resize/dispose/abort |
+| P0 | Core | [x] Three.js character renderer | createRenderer contract, orthographic mirrored stage, placeholder fallback, GLB/SkeletonUtils path, independent mixers, smoothing/lifecycle/shadows |
 | P0 | Claude Code | [ ] Single living garden | createWorld contract, continuous real-time dayPhase, injected-clock tests |
 | P0 | Claude Code | [ ] Adaptive companions | createCompanions contract, proximity/motion/dwell transitions, cooldowns, expired-target cleanup |
-| P0 | Core | [ ] Runtime composition | Connect Claude factories; single loop, independent inference, no React frame churn |
+| P0 | Core | [x] Vision-to-renderer composition | Live YuNet snapshots drive renderer; render FPS/frame percentiles/memory telemetry; world/companions remain empty |
 | P1 | Core | [x] Vision operator lifecycle UI | Start/stop, resolution, confidence, denied camera, missing model, hidden/pagehide cleanup; WebGL belongs to future renderer integration |
-| P1 | Claude Code | [ ] Visual and resource budget | Rig/clip manifest, idle fallback, bounded scene resources, reduced quality settings |
+| P1 | Core | [x] Renderer mock budget | 1/5/10/20/50 avatar benchmark command and bounded renderer telemetry |
 | P1 | Core + Claude Code | [ ] Integration acceptance | Core owns harness; Claude fixes owned modules; mirror/aspect/occlusion/cleanup checks |
 | P1 | Core | [ ] Offline release package | All assets local, checksums/licenses, cold restart with internet disconnected |
 | P1 | Core + Claude Code | [ ] Hardware soak and tuning | Core captures aggregate timing only; Claude tunes visuals; 30-min FPS/latency/memory evidence |

@@ -10,13 +10,19 @@ import { VisionMetrics } from '../runtime/metrics';
 import type { VisionReport } from '../runtime/metrics';
 import { VisionSession } from '../runtime/vision-session';
 import { VisionDebugSurface } from './vision-debug-surface';
+import { createRenderer } from '../modules/rendering';
+import type { RenderReport } from '../modules/rendering/metrics';
+import type { SceneRenderer, SceneSnapshot } from '../shared/contracts';
 
 interface RunConfiguration { requestedCameraResolution: string; sourceSize: { width: number; height: number } | null; detectionFps: number; capacity: number; threshold: number }
-interface RunResult { report: VisionReport; completed: boolean; configuration: RunConfiguration }
+interface RunResult { report: VisionReport; renderReport: RenderReport | null; completed: boolean; configuration: RunConfiguration }
 
 export function KioskShell() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const renderCanvasRef = useRef<HTMLCanvasElement>(null);
   const surface = useRef<VisionDebugSurface | null>(null);
+  const rendererRef = useRef<SceneRenderer | null>(null);
+  const rendererAbortRef = useRef<AbortController | null>(null);
   const sessionRef = useRef<VisionSession | null>(null);
   const settleRef = useRef<((result: RunResult) => void) | null>(null);
   const generation = useRef(0);
@@ -34,6 +40,7 @@ export function KioskShell() {
   const [batch, setBatch] = useState(false);
   const [message, setMessage] = useState('Ready. Start the webcam or choose local benchmark media.');
   const [report, setReport] = useState<VisionReport | null>(null);
+  const [renderReport, setRenderReport] = useState<RenderReport | null>(null);
   const [results, setResults] = useState<(RunResult & { source: string })[]>([]);
   const [counts, setCounts] = useState({ detected: 0, visible: 0, coasting: 0 });
   const busy = status !== 'idle' || batch;
@@ -42,14 +49,20 @@ export function KioskShell() {
     if (sessionRef.current !== session) return;
     sessionRef.current = null;
     const settle = settleRef.current; settleRef.current = null;
+    const renderResult = rendererRef.current && 'getReport' in rendererRef.current
+      ? (rendererRef.current as SceneRenderer & { getReport: () => RenderReport }).getReport() : null;
     await session.stop();
+    rendererAbortRef.current?.abort();
+    rendererRef.current?.dispose();
+    rendererRef.current = null;
+    rendererAbortRef.current = null;
     const result = session.report();
     surface.current?.clear();
     countsRef.current = { detected: 0, visible: 0, coasting: 0 };
     if (mounted.current) {
       setReport(result); setCounts(countsRef.current); setStatus('idle'); setMessage(text);
     }
-    const runResult = { report: result, completed, configuration: configurationRef.current! };
+    const runResult = { report: result, renderReport: renderResult, completed, configuration: configurationRef.current! };
     lastResultRef.current = runResult;
     settle?.(runResult);
   }, []);
@@ -91,12 +104,16 @@ export function KioskShell() {
     configurationRef.current = configuration; lastResultRef.current = null;
     setStatus('starting'); setMessage(`Loading local YuNet model for ${label}…`);
     setReport(null); countsRef.current = { detected: 0, visible: 0, coasting: 0 }; setCounts(countsRef.current);
+    setRenderReport(null);
     return new Promise((resolve) => {
       const metrics = new VisionMetrics(5, expected === '' ? null : Number(expected));
       const tracker = new SpatialTracker({ maxPeople: capacity, coastMs: KIOSK_CONFIG.trackCoastMs,
         onLifecycle: (event) => metrics.event(event) });
       const detector = new WorkerFaceDetector({ modelUrl: KIOSK_CONFIG.detectorModelUrl,
         runtimeBaseUrl: new URL(KIOSK_CONFIG.ortAssetBaseUrl, window.location.href).href, scoreThreshold: threshold });
+      const rendererAbort = new AbortController();
+      rendererAbortRef.current = rendererAbort;
+      let lastRenderMs = performance.now();
       const session = new VisionSession({ source, detector, tracker, metrics,
         detectionFps, debugFps: KIOSK_CONFIG.targetRenderFps, frameLimit,
         ended: source instanceof FileVideoSource ? () => source.ended : undefined,
@@ -112,14 +129,35 @@ export function KioskShell() {
           surface.current?.paint(frame);
           countsRef.current.visible = frame.people.filter((p) => p.state === 'visible').length;
           countsRef.current.coasting = frame.people.length - countsRef.current.visible;
+          const nowMs = performance.now();
+          const renderer = rendererRef.current;
+          if (renderer) {
+            const canvas = renderCanvasRef.current;
+            if (canvas) renderer.resize({ width: Math.max(1, canvas.clientWidth), height: Math.max(1, canvas.clientHeight), pixelRatio: Math.min(window.devicePixelRatio || 1, KIOSK_CONFIG.maxPixelRatio) });
+            const snapshot: SceneSnapshot = {
+              nowMs,
+              deltaSeconds: Math.min(.1, Math.max(0, (nowMs - lastRenderMs) / 1000)),
+              tracking: frame,
+              world: { id: 'living-garden', dayPhase: (Date.now() % 86_400_000) / 86_400_000 },
+              companions: [],
+            };
+            renderer.render(snapshot);
+            lastRenderMs = nowMs;
+          }
         },
-        onStats: (stats) => { if (sessionRef.current === session) { setReport(stats); setCounts({ ...countsRef.current }); } },
+        onStats: (stats) => { if (sessionRef.current === session) { setReport(stats); setCounts({ ...countsRef.current }); setRenderReport(rendererRef.current && 'getReport' in rendererRef.current ? (rendererRef.current as SceneRenderer & { getReport: () => RenderReport }).getReport() : null); } },
         onComplete: () => { void finish(session, true, `${label} complete. Only aggregate metrics remain.`); },
         onError: (error) => { void finish(session, false, error instanceof Error ? error.message : 'Vision failed'); },
       });
       sessionRef.current = session; settleRef.current = resolve;
-      void session.start().catch((error) => finish(session, false,
-        error instanceof Error ? `${error.name}: ${error.message}` : 'Could not start vision'));
+      void (async () => {
+        try {
+          const canvas = renderCanvasRef.current;
+          if (!canvas) throw new Error('Renderer canvas is unavailable');
+          rendererRef.current = await createRenderer({ canvas, viewport: { width: Math.max(1, canvas.clientWidth), height: Math.max(1, canvas.clientHeight), pixelRatio: Math.min(window.devicePixelRatio || 1, KIOSK_CONFIG.maxPixelRatio) }, characterUrl: KIOSK_CONFIG.characterUrl, signal: rendererAbort.signal });
+          await session.start();
+        } catch (error) { await finish(session, false, error instanceof Error ? `${error.name}: ${error.message}` : 'Could not start vision'); }
+      })();
     });
   }
 
@@ -198,9 +236,15 @@ export function KioskShell() {
         <div><dt>Debug / detection FPS</dt><dd>{(report?.debugFps ?? 0).toFixed(1)} / {(report?.detectionFps ?? 0).toFixed(1)}</dd></div>
         <div><dt>Processing mean / p95</dt><dd>{(report?.meanInferenceMs ?? 0).toFixed(1)} / {(report?.p95InferenceMs ?? 0).toFixed(1)} ms</dd></div>
         <div><dt>Capture-to-result p95</dt><dd>{(report?.p95CaptureToResultMs ?? 0).toFixed(1)} ms</dd></div>
+        <div><dt>Render FPS / frame p95</dt><dd>{(renderReport?.renderFps ?? 0).toFixed(1)} / {(renderReport?.p95FrameMs ?? 0).toFixed(1)} ms</dd></div>
+        <div><dt>Render memory</dt><dd>{renderReport?.jsHeapUsedMb === null || renderReport?.jsHeapUsedMb === undefined ? 'n/a' : `${renderReport.jsHeapUsedMb.toFixed(1)} MB`}</dd></div>
       </dl>
       <section className="stage vision-stage" aria-label="Mirrored vision diagnostic">
         <canvas ref={canvasRef} aria-label="Mirrored webcam or selected media with detection boxes and temporary track IDs" />
+      </section>
+      <section className="stage render-stage" aria-label="3D character rendering">
+        <canvas ref={renderCanvasRef} aria-label="Three.js character stage" />
+        <span className="render-label">Three.js character preview · placeholder assets</span>
       </section>
       <p className="vision-legend">Blue dashed: detections · Green: smoothed visible tracks · Amber dashed: lost/coasting tracks</p>
       <p>Images: 5 warmup + 30 measured frames each. Videos: muted, real-time, sampled without a frame queue. A slow detector skips video frames.</p>

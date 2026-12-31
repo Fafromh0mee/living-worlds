@@ -1,0 +1,254 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
+import type { RendererFactory, RendererOptions, SceneRenderer, SceneSnapshot, TrackId, TrackedPerson, ViewportSize } from '../../shared/contracts.ts';
+import { RenderMetrics } from './metrics.ts';
+
+interface Avatar {
+  readonly id: TrackId;
+  readonly root: THREE.Group;
+  readonly mixer: THREE.AnimationMixer | null;
+  readonly actions: Map<string, THREE.AnimationAction>;
+  readonly contactShadow: THREE.Mesh;
+  targetPosition: THREE.Vector3;
+  targetScale: number;
+  targetRotation: number;
+  velocity: THREE.Vector3;
+  life: number;
+  removal: number | null;
+  lastSeenMs: number;
+  activeAction: THREE.AnimationAction | null;
+}
+
+interface CharacterTemplate { object: THREE.Object3D; clips: readonly THREE.AnimationClip[] }
+
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+const damp = (current: number, target: number, lambda: number, delta: number) => current + (target - current) * (1 - Math.exp(-lambda * delta));
+
+function placeholderCharacter(): CharacterTemplate {
+  const group = new THREE.Group();
+  group.name = 'placeholder-character';
+  const material = new THREE.MeshStandardMaterial({ color: 0x83d6a2, roughness: .82, metalness: .02 });
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(.43, 1.05, 5, 12), material);
+  body.position.y = 1.15;
+  body.castShadow = true;
+  group.add(body);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(.4, 16, 12), new THREE.MeshStandardMaterial({ color: 0xffcc9a, roughness: .9 }));
+  head.position.y = 2.05;
+  head.castShadow = true;
+  group.add(head);
+  const eyeMaterial = new THREE.MeshBasicMaterial({ color: 0x172b32 });
+  for (const x of [-.14, .14]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(.045, 8, 6), eyeMaterial);
+    eye.position.set(x, 2.1, .37);
+    group.add(eye);
+  }
+  return { object: group, clips: [] };
+}
+
+function setShadowFlags(root: THREE.Object3D) {
+  root.traverse((child) => {
+    if (child instanceof THREE.Mesh) { child.castShadow = true; child.receiveShadow = true; }
+  });
+}
+
+class CharacterRenderer implements SceneRenderer {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera = new THREE.OrthographicCamera(-5, 5, 5, -5, .1, 100);
+  private readonly avatars = new Map<TrackId, Avatar>();
+  private readonly template: CharacterTemplate;
+  private readonly ground: THREE.Mesh;
+  private readonly metrics = new RenderMetrics();
+  private readonly clock = new THREE.Clock();
+  private disposed = false;
+  private lastNow = 0;
+  private worldWidth = 10;
+  private worldHeight = 10;
+
+  constructor(options: RendererOptions, template: CharacterTemplate) {
+    this.canvas = options.canvas;
+    this.template = template;
+    this.renderer = new THREE.WebGLRenderer({ canvas: options.canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(clamp(options.viewport.pixelRatio, .5, 1.5));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.setClearColor(0x10262a, 1);
+    this.scene.fog = new THREE.Fog(0x10262a, 16, 32);
+    this.camera.position.set(0, 0, 20);
+    this.camera.lookAt(0, 0, 0);
+    const ambient = new THREE.HemisphereLight(0xd9f4e5, 0x1e3b3a, 2.2);
+    this.scene.add(ambient);
+    const key = new THREE.DirectionalLight(0xfff0cf, 2.7);
+    key.position.set(-4, 9, 8);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.camera.left = -10; key.shadow.camera.right = 10; key.shadow.camera.top = 10; key.shadow.camera.bottom = -10;
+    this.scene.add(key);
+    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 10), new THREE.MeshStandardMaterial({ color: 0x234c45, roughness: 1 }));
+    this.ground.position.set(0, -4.8, -.5);
+    this.ground.receiveShadow = true;
+    this.scene.add(this.ground);
+    this.resize(options.viewport);
+  }
+
+  private positionFor(person: TrackedPerson) {
+    const x = (person.center.x - .5) * this.worldWidth;
+    const y = (.5 - person.center.y) * this.worldHeight;
+    return new THREE.Vector3(x, y, 0);
+  }
+
+  private createAvatar(person: TrackedPerson): Avatar {
+    const root = new THREE.Group();
+    root.name = `avatar-${person.id}`;
+    const cloned = cloneSkeleton(this.template.object);
+    root.add(cloned);
+    const mixer = this.template.clips.length ? new THREE.AnimationMixer(cloned) : null;
+    const actions = new Map<string, THREE.AnimationAction>();
+    if (mixer) for (const clip of this.template.clips) actions.set(clip.name.toLowerCase(), mixer.clipAction(clip));
+    const contactShadow = new THREE.Mesh(new THREE.CircleGeometry(.52, 20), new THREE.MeshBasicMaterial({ color: 0x071417, transparent: true, opacity: .32, depthWrite: false }));
+    contactShadow.scale.set(1.2, .28, 1);
+    contactShadow.position.set(0, .05, -.08);
+    root.add(contactShadow);
+    const avatar: Avatar = { id: person.id, root, mixer, actions, contactShadow, targetPosition: this.positionFor(person), targetScale: this.scaleFor(person),
+      targetRotation: 0, velocity: new THREE.Vector3(), life: 0, removal: null, lastSeenMs: person.lastSeenAtMs, activeAction: null };
+    root.position.copy(avatar.targetPosition);
+    root.scale.setScalar(.001);
+    this.scene.add(root);
+    this.play(avatar, 'idle', 0);
+    return avatar;
+  }
+
+  private scaleFor(person: TrackedPerson) { return clamp(person.face.height * this.worldHeight * .72, .55, 2.2); }
+
+  private play(avatar: Avatar, name: 'idle' | 'walk', fade = .18) {
+    if (!avatar.mixer || !avatar.actions.size) return;
+    const action = [...avatar.actions.entries()].find(([key]) => key.includes(name))?.[1] ?? avatar.actions.values().next().value as THREE.AnimationAction | undefined;
+    if (!action || action === avatar.activeAction) return;
+    action.reset().fadeIn(fade).play();
+    for (const other of avatar.actions.values()) if (other !== action) other.fadeOut(fade);
+    avatar.activeAction = action;
+  }
+
+  private updateAvatar(avatar: Avatar, person: TrackedPerson, snapshot: SceneSnapshot, delta: number) {
+    const next = this.positionFor(person);
+    avatar.velocity.lerp(next.clone().sub(avatar.targetPosition), clamp(delta * 8, 0, 1));
+    const moving = avatar.velocity.length() > .025;
+    avatar.targetPosition.copy(next);
+    avatar.targetScale = this.scaleFor(person);
+    avatar.targetRotation = moving ? Math.atan2(avatar.velocity.x, Math.max(.001, Math.abs(avatar.velocity.z) + .2)) * .12 : 0;
+    avatar.lastSeenMs = person.lastSeenAtMs;
+    avatar.removal = null;
+    avatar.root.position.lerp(avatar.targetPosition, 1 - Math.exp(-10 * delta));
+    avatar.root.scale.setScalar(damp(avatar.root.scale.x, avatar.targetScale, 12, delta));
+    avatar.root.rotation.z = damp(avatar.root.rotation.z, avatar.targetRotation, 9, delta);
+    avatar.contactShadow.scale.x = damp(avatar.contactShadow.scale.x, 1.1 * avatar.targetScale, 8, delta);
+    (avatar.contactShadow.material as THREE.MeshBasicMaterial).opacity = .32 * clamp(avatar.root.scale.x / Math.max(.001, avatar.targetScale), 0, 1);
+    avatar.life = Math.min(1, avatar.life + delta * 4);
+    if (avatar.mixer) avatar.mixer.update(delta);
+    this.play(avatar, moving ? 'walk' : 'idle');
+    // A tiny bob keeps placeholders alive while clips are absent.
+    if (!avatar.mixer) avatar.root.position.y += Math.sin(snapshot.nowMs * .004 + person.center.x * 8) * .025;
+  }
+
+  render(snapshot: SceneSnapshot) {
+    if (this.disposed) return;
+    const started = performance.now();
+    const delta = clamp(snapshot.deltaSeconds, 0, .1);
+    this.lastNow = snapshot.nowMs;
+    const seen = new Set<TrackId>();
+    for (const person of snapshot.tracking.people) {
+      seen.add(person.id);
+      const avatar = this.avatars.get(person.id) ?? this.createAvatar(person);
+      this.avatars.set(person.id, avatar);
+      this.updateAvatar(avatar, person, snapshot, delta);
+    }
+    for (const [id, avatar] of this.avatars) {
+      if (seen.has(id)) continue;
+      avatar.removal ??= snapshot.nowMs;
+      const elapsed = snapshot.nowMs - avatar.removal;
+      const progress = clamp(elapsed / 280, 0, 1);
+      avatar.root.scale.setScalar(avatar.targetScale * (1 - progress));
+      avatar.root.position.y -= delta * .35;
+      if (progress >= 1) { this.disposeAvatar(avatar); this.avatars.delete(id); }
+    }
+    this.renderer.render(this.scene, this.camera);
+    this.metrics.record(performance.now() - started, this.avatars.size, snapshot.nowMs);
+  }
+
+  private disposeAvatar(avatar: Avatar) {
+    avatar.mixer?.stopAllAction();
+    avatar.root.removeFromParent();
+  }
+
+  private disposeTemplate() {
+    this.template.object.traverse((node) => {
+      if (!(node instanceof THREE.Mesh)) return;
+      node.geometry.dispose();
+      const materials = Array.isArray(node.material) ? node.material : [node.material];
+      for (const material of materials) {
+        for (const value of Object.values(material)) {
+          if (value && typeof value === 'object' && 'isTexture' in value) (value as THREE.Texture).dispose();
+        }
+        material.dispose();
+      }
+    });
+  }
+
+  resize(viewport: ViewportSize) {
+    if (this.disposed) return;
+    const aspect = Math.max(.1, viewport.width / viewport.height);
+    this.worldHeight = 10;
+    this.worldWidth = this.worldHeight * aspect;
+    this.camera.left = -this.worldWidth / 2; this.camera.right = this.worldWidth / 2;
+    this.camera.top = this.worldHeight / 2; this.camera.bottom = -this.worldHeight / 2;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(clamp(viewport.pixelRatio, .5, 1.5));
+    this.renderer.setSize(viewport.width, viewport.height, false);
+  }
+
+  getReport() { return this.metrics.report(this.avatars.size); }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const avatar of this.avatars.values()) this.disposeAvatar(avatar);
+    this.avatars.clear();
+    this.disposeTemplate();
+    this.ground.geometry.dispose();
+    (this.ground.material as THREE.Material).dispose();
+    this.renderer.renderLists.dispose();
+    this.renderer.dispose();
+    this.clock.stop();
+    // Keep ownership of the caller's canvas; clear only its drawing buffer.
+    this.renderer.setAnimationLoop(null);
+    void this.canvas;
+  }
+}
+
+async function loadTemplate(url: string, signal: AbortSignal): Promise<CharacterTemplate> {
+  if (!url) return placeholderCharacter();
+  try {
+    signal.throwIfAborted();
+    const loader = new GLTFLoader();
+    const gltf = await loader.loadAsync(url);
+    signal.throwIfAborted();
+    setShadowFlags(gltf.scene);
+    return { object: gltf.scene, clips: gltf.animations };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    // Missing optional art is recoverable: the placeholder keeps the kiosk usable.
+    return placeholderCharacter();
+  }
+}
+
+export const createRenderer: RendererFactory = async (options) => {
+  const template = await loadTemplate(options.characterUrl, options.signal);
+  options.signal.throwIfAborted();
+  return new CharacterRenderer(options, template);
+};
+
+export { RenderMetrics } from './metrics.ts';
+export { runMockAvatarBenchmark } from './mock-benchmark.ts';
