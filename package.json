@@ -8,9 +8,13 @@
     "start": "node scripts/serve-kiosk.mjs",
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test": "node --experimental-strip-types --test tests/*.test.ts src/modules/*/*.test.ts src/runtime/*.test.ts",
     "check": "pnpm lint && pnpm typecheck && pnpm test",
-    "preview": "node scripts/serve-kiosk.mjs"
+    "preview": "node scripts/serve-kiosk.mjs",
+    "vision:assets": "node scripts/prepare-vision-assets.mjs",
+    "predev": "pnpm vision:assets",
+    "prebuild": "pnpm vision:assets",
+    "vision:browser": "node scripts/vision-browser-smoke.mjs"
   },
   "dependencies": {
     "next": "16.5.3",

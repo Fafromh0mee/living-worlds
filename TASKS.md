@@ -10,14 +10,15 @@ Checkboxes indicate delivered work, not merely architectural decisions.
 | P0 | Core | [x] Coordinate boundary | Mirroring, clipping, invalid-input tests |
 | P0 | Core | [x] Commands and preview | Lint, typecheck, native tests, build, loopback static host |
 | P0 | Core | [x] Pin implementation dependencies | three 0.188.0, @types/three 0.188.0 (dev), onnxruntime-web 1.31.1 with bundled types; adapters pending |
-| P0 | Core | [ ] Acquire and validate YuNet | Approved license/checksum, ORT WASM parity, model-specific decode/NMS fixtures |
-| P0 | Core | [ ] Camera and inference worker | Operator permission, abort/restart, one frame in flight, cleanup, no persistence |
-| P0 | Core | [ ] Multi-person tracker | Spatial association, unique temporary IDs, smoothing, 750ms expiry, crossings/stalls tests |
+| P0 | Core | [x] Acquire and validate YuNet | Pinned MIT model/checksum, schema/codec tests, browser WASM fixture inference; real-crowd validation pending |
+| P0 | Core | [x] Camera and inference worker | Configurable capture, abort/retry, local WASM, one frame in flight; synthetic camera browser tests |
+| P0 | Core | [x] Multi-person tracker | Spatial association, temporary IDs, position/scale smoothing, lifecycle/stall/expiry tests; ambiguous crossings remain a limitation |
+| P0 | Core | [x] Local media crowd benchmark | Image batches + realtime prerecorded video, bounded aggregate metrics, optional dependency-free Chrome harness |
 | P0 | Claude Code | [ ] Three.js renderer | createRenderer contract, synthetic tracking, independent GLB rigs, resize/dispose/abort |
 | P0 | Claude Code | [ ] Single living garden | createWorld contract, continuous real-time dayPhase, injected-clock tests |
 | P0 | Claude Code | [ ] Adaptive companions | createCompanions contract, proximity/motion/dwell transitions, cooldowns, expired-target cleanup |
 | P0 | Core | [ ] Runtime composition | Connect Claude factories; single loop, independent inference, no React frame churn |
-| P1 | Core | [ ] Operator lifecycle UI | Start/stop, denied camera, missing model, hidden tab, WebGL failure/retry |
+| P1 | Core | [x] Vision operator lifecycle UI | Start/stop, resolution, confidence, denied camera, missing model, hidden/pagehide cleanup; WebGL belongs to future renderer integration |
 | P1 | Claude Code | [ ] Visual and resource budget | Rig/clip manifest, idle fallback, bounded scene resources, reduced quality settings |
 | P1 | Core + Claude Code | [ ] Integration acceptance | Core owns harness; Claude fixes owned modules; mirror/aspect/occlusion/cleanup checks |
 | P1 | Core | [ ] Offline release package | All assets local, checksums/licenses, cold restart with internet disconnected |

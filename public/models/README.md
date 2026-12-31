@@ -1,5 +1,9 @@
-# Local models
+# Local detector model — Core
 
-Owner: Core. Reserved for YuNet ONNX model. No assets shipped yet.
-Record filename, source, version, license and checksum before adding assets.
-No runtime CDN downloads. See ARCHITECTURE.md.
+`yunet.onnx` is the unmodified fixed-input OpenCV Zoo YuNet 2023mar model (232589
+bytes). Source commit, SHA-256, input/output format and license are recorded in
+manifest.json. YUNET_LICENSE.txt contains its upstream MIT license.
+
+Build/dev preparation and worker initialization both verify the pinned checksum.
+No model is downloaded by the app. Restore this repository asset if missing rather
+than substituting a different YuNet graph under the same filename.

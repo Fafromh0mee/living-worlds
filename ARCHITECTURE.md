@@ -32,7 +32,9 @@ ARCHITECTURE.md               Core — contracts and integration rules
 TASKS.md                      Core — priorities, ownership, handoff
 ```
 
-Every reserved folder has a README, not a fake implementation. App imports use
+Claude-owned reserved folders have READMEs, not fake implementations. Core vision
+modules are implemented; src/runtime/vision-session.ts composes their debug pipeline.
+App imports use
 `@/src/...`; shared native Node tests use explicit `.ts` imports.
 
 ## Data flow
@@ -49,7 +51,7 @@ flowchart LR
   W --> R
 ```
 
-Core runtime owns one requestAnimationFrame loop and a separate asynchronous,
+Core vision runtime owns one requestAnimationFrame loop and an asynchronous,
 bounded detection cadence. One detection in flight, no frame queue; skip captures
 while busy. Inference preferably runs in a worker so rendering stays responsive.
 Core closes each ImageBitmap in a finally path; worker transfer transfers close
@@ -132,11 +134,28 @@ as required by the installed static-export guide. Build produces `out/`. System
 fonts avoid font downloads. The local static host has no application API, writes,
 or image storage. No route handlers, Server Actions, SSR-at-request-time, or CDN assets.
 
-Before event release, Core uses the pinned ONNX Runtime Web version and copies matching WASM/helper
-files under public/runtime; configures ort.env.wasm.wasmPaths there; starts with one
-WASM thread. Verify the exact YuNet model's ops, input normalization/layout, stride
-outputs, confidence threshold and NMS with known non-personal fixtures. Do not
+The implemented vision:assets command verifies the pinned model and copies matching
+WASM/helper files under public/runtime; the worker configures explicit same-origin
+ort.env.wasm.wasmPaths and one WASM thread. YuNet 2023mar uses fixed 640x640 input,
+raw BGR float32 NCHW, and named stride heads. Codec tests and browser fixture inference
+verify preprocessing, decoding and local asset loading. See VISION_BENCHMARK.md. Do not
 assume a generic ONNX output schema. Record checksum, source and license of every
 model/GLB/texture and ship them in the export. Missing assets fail visibly; do not
 silently download replacements. ORT/WebGL compatibility and performance remain
-implementation gates, not claims established by this scaffold.
+hardware release gates, not claims established by the synthetic fixture benchmark.
+
+## Core vision handoff
+
+Shared contracts and all Claude-owned modules remain unchanged. SpatialTracker's
+optional Core-local lifecycle callback exposes spawn/lost/reacquired/despawn; Claude
+continues to consume snapshots with new IDs, visible/coasting states and removals.
+Normalized smoothed face width/height convey scale without adding shared fields.
+
+The operator debug canvas is a 2D diagnostic only. It mirrors completed source
+pixels and overlays raw detections plus smoothed tracks in a contained camera
+rectangle. It does not instantiate or replace Claude's Three.js renderer.
+Hidden/pagehide stops vision and clears transient buffers; restart is explicit.
+Benchmark output contains aggregate timing/count data and per-run configuration,
+never media, filenames, coordinates or IDs. Full world/companion integration remains
+pending. The export directory is excluded from TypeScript source discovery because
+bundlers may copy raw worker URL assets alongside executable worker chunks.

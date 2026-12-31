@@ -1,28 +1,219 @@
 'use client';
 
-import { useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { KIOSK_CONFIG } from '../config/kiosk';
+import { FileVideoSource, ImageFrameSource, WebcamSource } from '../modules/camera';
+import { WorkerFaceDetector } from '../modules/detection';
+import { SpatialTracker } from '../modules/tracking';
+import type { CameraSource } from '../shared/contracts';
+import { VisionMetrics } from '../runtime/metrics';
+import type { VisionReport } from '../runtime/metrics';
+import { VisionSession } from '../runtime/vision-session';
+import { VisionDebugSurface } from './vision-debug-surface';
 
-/** Core owns this mount point. Runtime integration follows the renderer handoff. */
+interface RunConfiguration { requestedCameraResolution: string; sourceSize: { width: number; height: number } | null; detectionFps: number; capacity: number; threshold: number }
+interface RunResult { report: VisionReport; completed: boolean; configuration: RunConfiguration }
+
 export function KioskShell() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const surface = useRef<VisionDebugSurface | null>(null);
+  const sessionRef = useRef<VisionSession | null>(null);
+  const settleRef = useRef<((result: RunResult) => void) | null>(null);
+  const generation = useRef(0);
+  const configurationRef = useRef<RunConfiguration | null>(null);
+  const lastResultRef = useRef<RunResult | null>(null);
+  const countsRef = useRef({ detected: 0, visible: 0, coasting: 0 });
+  const mounted = useRef(true);
+  const [resolution, setResolution] = useState('640x480');
+  const [detectionFps, setDetectionFps] = useState<number>(KIOSK_CONFIG.targetDetectionFps);
+  const [capacity, setCapacity] = useState<number>(KIOSK_CONFIG.maxPeople);
+  const [threshold, setThreshold] = useState(.8);
+  const [expected, setExpected] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
+  const [status, setStatus] = useState<'idle' | 'starting' | 'running'>('idle');
+  const [batch, setBatch] = useState(false);
+  const [message, setMessage] = useState('Ready. Start the webcam or choose local benchmark media.');
+  const [report, setReport] = useState<VisionReport | null>(null);
+  const [results, setResults] = useState<(RunResult & { source: string })[]>([]);
+  const [counts, setCounts] = useState({ detected: 0, visible: 0, coasting: 0 });
+  const busy = status !== 'idle' || batch;
+
+  const finish = useCallback(async (session: VisionSession, completed: boolean, text: string) => {
+    if (sessionRef.current !== session) return;
+    sessionRef.current = null;
+    const settle = settleRef.current; settleRef.current = null;
+    await session.stop();
+    const result = session.report();
+    surface.current?.clear();
+    countsRef.current = { detected: 0, visible: 0, coasting: 0 };
+    if (mounted.current) {
+      setReport(result); setCounts(countsRef.current); setStatus('idle'); setMessage(text);
+    }
+    const runResult = { report: result, completed, configuration: configurationRef.current! };
+    lastResultRef.current = runResult;
+    settle?.(runResult);
+  }, []);
+
+  useEffect(() => {
+    mounted.current = true;
+    const canvas = canvasRef.current!;
+    surface.current = new VisionDebugSurface(canvas);
+    canvas.dataset.visionReady = 'true';
+    const stopForVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        generation.current++;
+        const active = sessionRef.current;
+        if (active) void finish(active, false, 'Paused while hidden. Start again to resume.');
+      }
+    };
+    const invalidate = () => { generation.current++; };
+    const pagehide = () => {
+      invalidate();
+      const active = sessionRef.current;
+      if (active) void finish(active, false, 'Page closed or suspended. Start again to resume.');
+      surface.current?.clear();
+    };
+    document.addEventListener('visibilitychange', stopForVisibility);
+    window.addEventListener('pagehide', pagehide);
+    return () => {
+      mounted.current = false; invalidate();
+      delete canvas.dataset.visionReady;
+      document.removeEventListener('visibilitychange', stopForVisibility);
+      window.removeEventListener('pagehide', pagehide);
+      const active = sessionRef.current;
+      if (active) void finish(active, false, 'Stopped');
+      surface.current?.clear(); surface.current = null;
+    };
+  }, [finish]);
+
+  function run(source: CameraSource, label: string, frameLimit?: number): Promise<RunResult> {
+    const configuration: RunConfiguration = { requestedCameraResolution: resolution, sourceSize: null, detectionFps, capacity, threshold };
+    configurationRef.current = configuration; lastResultRef.current = null;
+    setStatus('starting'); setMessage(`Loading local YuNet model for ${label}…`);
+    setReport(null); countsRef.current = { detected: 0, visible: 0, coasting: 0 }; setCounts(countsRef.current);
+    return new Promise((resolve) => {
+      const metrics = new VisionMetrics(5, expected === '' ? null : Number(expected));
+      const tracker = new SpatialTracker({ maxPeople: capacity, coastMs: KIOSK_CONFIG.trackCoastMs,
+        onLifecycle: (event) => metrics.event(event) });
+      const detector = new WorkerFaceDetector({ modelUrl: KIOSK_CONFIG.detectorModelUrl,
+        runtimeBaseUrl: new URL(KIOSK_CONFIG.ortAssetBaseUrl, window.location.href).href, scoreThreshold: threshold });
+      const session = new VisionSession({ source, detector, tracker, metrics,
+        detectionFps, debugFps: KIOSK_CONFIG.targetRenderFps, frameLimit,
+        ended: source instanceof FileVideoSource ? () => source.ended : undefined,
+        onSourceSize: (size) => {
+          if (sessionRef.current === session) {
+            configuration.sourceSize = { ...size };
+            setStatus('running'); setMessage(`${label} · actual source ${size.width}×${size.height} · mirrored debug view`);
+          }
+        },
+        onCapture: (frame) => surface.current?.capture(frame),
+        onDetection: (frame) => { surface.current?.setDetections(frame); countsRef.current.detected = frame.faces.length; },
+        onPaint: (frame) => {
+          surface.current?.paint(frame);
+          countsRef.current.visible = frame.people.filter((p) => p.state === 'visible').length;
+          countsRef.current.coasting = frame.people.length - countsRef.current.visible;
+        },
+        onStats: (stats) => { if (sessionRef.current === session) { setReport(stats); setCounts({ ...countsRef.current }); } },
+        onComplete: () => { void finish(session, true, `${label} complete. Only aggregate metrics remain.`); },
+        onError: (error) => { void finish(session, false, error instanceof Error ? error.message : 'Vision failed'); },
+      });
+      sessionRef.current = session; settleRef.current = resolve;
+      void session.start().catch((error) => finish(session, false,
+        error instanceof Error ? `${error.name}: ${error.message}` : 'Could not start vision'));
+    });
+  }
+
+  async function startCamera() {
+    if (sessionRef.current || batch) return;
+    generation.current++; setResults([]);
+    const [width, height] = resolution.split('x').map(Number);
+    await run(new WebcamSource({ width, height, frameRate: 30 }), 'Webcam');
+  }
+  async function benchmark() {
+    if (!files.length || sessionRef.current || batch) return;
+    const token = ++generation.current;
+    setBatch(true); setResults([]);
+    try {
+      for (let i = 0; i < files.length; i++) {
+        if (token !== generation.current) break;
+        const file = files[i];
+        const isImage = file.type.startsWith('image/');
+        if (!isImage && !file.type.startsWith('video/')) throw new Error('Choose browser-decodable images or videos');
+        const label = `${isImage ? 'Image' : 'Video'} ${i + 1}`;
+        const result = await run(isImage ? new ImageFrameSource(file) : new FileVideoSource(file), label, isImage ? 35 : undefined);
+        if (!mounted.current) break;
+        setResults((previous) => [...previous, { source: label, ...result }]);
+        if (!result.completed) break;
+      }
+    } catch (error) { if (mounted.current) setMessage(error instanceof Error ? error.message : 'Benchmark failed'); }
+    finally { if (mounted.current) { setBatch(false); setFiles([]); } }
+  }
+  function stop() {
+    generation.current++;
+    const active = sessionRef.current;
+    if (active) void finish(active, false, 'Stopped. Camera and transient frames released.');
+  }
+  function exportResults() {
+    const data = { format: 'living-worlds-vision-v1', model: 'yunet-2023mar', ort: '1.31.1',
+      results: results.length ? results : [{ source: 'Webcam', ...lastResultRef.current }] };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a'); a.href = url; a.download = 'vision-metrics.json'; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+  const valid = Number.isInteger(capacity) && capacity >= 1 && capacity <= 100
+    && Number.isFinite(threshold) && threshold >= .1 && threshold <= 1
+    && (expected === '' || (Number.isInteger(Number(expected)) && Number(expected) >= 0));
 
   return (
     <main className="kiosk">
       <header>
-        <p className="eyebrow">Living Worlds</p>
-        <h1>A little movement. A living world.</h1>
-        <p>One shared garden, ready for its visitors.</p>
+        <p className="eyebrow">Living Worlds · Core Vision</p>
+        <h1>Vision debug &amp; crowd benchmark</h1>
+        <p>Local YuNet inference, temporary visitor tracks, and a mirrored diagnostic view.</p>
       </header>
-      <section className="stage" aria-label="Virtual mirror stage">
-        <canvas ref={canvasRef} aria-label="Character rendering canvas">
-          Your kiosk browser needs canvas support.
-        </canvas>
-        <div className="stage-message" role="status">
-          <strong>The garden starts here</strong>
-          <span>Scaffold ready · camera and characters are not connected yet</span>
-        </div>
+      <fieldset className="vision-controls" disabled={busy}>
+        <legend>Capture &amp; inference</legend>
+        <label>Camera resolution<select value={resolution} onChange={(e) => setResolution(e.target.value)}>
+          <option value="640x480">640 × 480</option><option value="1280x720">1280 × 720</option><option value="1920x1080">1920 × 1080</option>
+        </select></label>
+        <label>Detection target<select value={detectionFps} onChange={(e) => setDetectionFps(Number(e.target.value))}>
+          <option value={10}>10 Hz</option><option value={15}>15 Hz</option><option value={30}>30 Hz</option><option value={60}>60 Hz</option>
+        </select></label>
+        <label>Track capacity<input type="number" min="1" max="100" value={capacity} onChange={(e) => setCapacity(Number(e.target.value))} /></label>
+        <label>Confidence<input type="number" min="0.1" max="1" step="0.05" value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} /></label>
+        <label>Expected faces (optional)<input type="number" min="0" value={expected} onChange={(e) => setExpected(e.target.value)} /></label>
+      </fieldset>
+      <div className="vision-actions">
+        <button disabled={busy || !valid} onClick={() => void startCamera()}>Start webcam</button>
+        <label className="file-choice">Local benchmark images / videos
+          <input type="file" accept="image/*,video/*" multiple disabled={busy} onChange={(e) => { setFiles(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
+        </label>
+        <button disabled={busy || !valid || !files.length} onClick={() => void benchmark()}>Benchmark {files.length || ''} selected</button>
+        <button disabled={!busy} onClick={stop}>Stop</button>
+        <button disabled={busy || !report?.measuredFrames} onClick={exportResults}>Export aggregate metrics</button>
+      </div>
+      <p role="status" className="vision-status">{message}</p>
+      <dl className="vision-metrics">
+        <div><dt>Detected / visible / coasting</dt><dd>{counts.detected} / {counts.visible} / {counts.coasting}</dd></div>
+        <div><dt>Debug / detection FPS</dt><dd>{(report?.debugFps ?? 0).toFixed(1)} / {(report?.detectionFps ?? 0).toFixed(1)}</dd></div>
+        <div><dt>Processing mean / p95</dt><dd>{(report?.meanInferenceMs ?? 0).toFixed(1)} / {(report?.p95InferenceMs ?? 0).toFixed(1)} ms</dd></div>
+        <div><dt>Capture-to-result p95</dt><dd>{(report?.p95CaptureToResultMs ?? 0).toFixed(1)} ms</dd></div>
+      </dl>
+      <section className="stage vision-stage" aria-label="Mirrored vision diagnostic">
+        <canvas ref={canvasRef} aria-label="Mirrored webcam or selected media with detection boxes and temporary track IDs" />
       </section>
-      <footer>Local processing · Temporary visitor IDs · No image storage</footer>
+      <p className="vision-legend">Blue dashed: detections · Green: smoothed visible tracks · Amber dashed: lost/coasting tracks</p>
+      <p>Images: 5 warmup + 30 measured frames each. Videos: muted, real-time, sampled without a frame queue. A slow detector skips video frames.</p>
+      {results.length > 0 && <div className="benchmark-results"><table>
+        <caption>Local media results · no filenames, images, boxes, or track IDs retained</caption>
+        <thead><tr><th>Source</th><th>Complete</th><th>Frames</th><th>Faces min–max</th><th>FPS</th><th>p95 ms</th><th>Expected count match</th></tr></thead>
+        <tbody>{results.map((result, i) => <tr key={i}>
+          <td>{result.source}</td><td>{result.completed ? 'Yes' : 'Stopped/error'}</td><td>{result.report.measuredFrames}</td>
+          <td>{result.report.minFaces}–{result.report.maxFaces}</td><td>{result.report.detectionFps.toFixed(1)}</td>
+          <td>{result.report.p95InferenceMs.toFixed(1)}</td><td>{result.report.framesAtExpectedCount === null ? '—' : `${(100 * result.report.framesAtExpectedCount).toFixed(1)}%`}</td>
+        </tr>)}</tbody>
+      </table></div>}
+      <footer>Local processing · Ephemeral spatial IDs · No uploads or image storage · 3D renderer remains independent</footer>
     </main>
   );
 }

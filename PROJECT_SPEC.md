@@ -1,7 +1,8 @@
 # Living Worlds — project specification
 
-Status: architecture scaffold, contract v1. Camera, inference, tracking, Three.js,
-world simulation, and NPC behaviors are deliberately not implemented yet.
+Status: Core vision implementation, contract v1 unchanged. Camera, local YuNet
+worker inference, tracking, debug UI and local-media benchmarks are implemented.
+Three.js rendering, world simulation and NPC behaviors remain pending.
 
 ## Experience
 
@@ -20,8 +21,9 @@ recording, analytics, persistent visitor identity, or image storage.
   translation, scale, and canned animation; face detection cannot recover body pose.
 - No state library, React Three Fiber, physics engine, backend, or database required.
 - Shared baseline pins Three.js 0.188.0, matching @types/three 0.188.0, and
-  ONNX Runtime Web 1.31.1 (bundled types). Adapters remain unimplemented; no model
-  weights, GLBs, or runtime binaries have been copied into public/.
+  ONNX Runtime Web 1.31.1 (bundled types). The pinned MIT YuNet 2023mar model is
+  shipped locally; runtime WASM assets are prepared from the installed package.
+  No GLBs have been added.
 
 ## Behavioral requirements
 
@@ -75,6 +77,7 @@ expose the preview server to the LAN. A hosted PWA/service worker is outside thi
 
 ## This delivery
 
-A static-exportable shell, shared TypeScript ports and snapshots, coordinate helper
-and contract tests, configuration, offline preview command, architecture, and owned
-backlog. It is not yet an operational mirror or a performance-validated product.
+A static-exportable Core vision debug/benchmark app with unchanged shared ports,
+local YuNet assets, bounded worker scheduling, smoothed spatial tracking and lifecycle
+events. VISION_BENCHMARK.md records automated results and remaining hardware gates.
+It is not yet the integrated 3D mirror or an event-hardware-validated product.
