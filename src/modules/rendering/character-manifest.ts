@@ -35,6 +35,8 @@ export interface CharacterManifest {
 
 export const PLACEHOLDER_CHARACTER_ID = 'placeholder';
 export const MOMO_CHARACTER_ID = 'momo';
+export const SPROUT_CHARACTER_ID = 'sprout';
+export const MIXED_CHARACTER_ID = 'mixed';
 export const MOMO_CLIP_NAMES = ['Running', 'Walking', 'Arm_Circle_Shuffle', 'Finger_Wag_No', 'FunnyDancing_01', 'Hop_with_Arms_Raised', 'Pod_Baby_Groove', 'Shrug', 'Stand_and_Chat', 'Wave_One_Hand', 'Wave_for_Help_1', 'Wave_for_Help_2', 'Wave_for_Help_3', 'walking_2'] as const;
 
 /** Local registration point. Add approved Meshy entries here without changing contracts. */
@@ -50,6 +52,15 @@ export const CHARACTER_MANIFEST: CharacterManifest = {
     rootMotion: 'strip-root-position',
     requiredBones: ['mixamorig:Hips', 'mixamorig:Spine', 'mixamorig:Head'],
     license: { name: 'Local production Momo asset', source: 'public/models/momo.glb', checksum: 'd5ebb846c3457e9f207e3a2e842602f39cb578a29e61b8bb0359475e5100624e' },
+  }, {
+    id: SPROUT_CHARACTER_ID,
+    file: '/models/sprout.glb',
+    scale: 1,
+    rotation: { x: 0, y: 0, z: 0 },
+    clips: { idle: 'Stand_and_Chat', walk: 'Walking' },
+    rootMotion: 'strip-root-position',
+    requiredBones: ['mixamorig:Hips', 'mixamorig:Spine', 'mixamorig:Head'],
+    license: { name: 'Local production Sprout asset', source: 'public/models/sprout.glb', checksum: '270bc0594d20f0f7eef1fdcb63462b13154af63341b16bb0430c7e25f8960c0f' },
   }, {
     id: PLACEHOLDER_CHARACTER_ID,
     file: '/characters/companion.glb',

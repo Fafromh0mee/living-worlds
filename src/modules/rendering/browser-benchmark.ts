@@ -1,7 +1,7 @@
 import type { SceneSnapshot, TrackedPerson, TrackingFrame } from '../../shared/contracts.ts';
 import { IndependentRenderLoop } from '../../runtime/render-loop.ts';
 import { createRenderer } from './index.ts';
-import { CHARACTER_MANIFEST } from './character-manifest.ts';
+import { CHARACTER_MANIFEST, MIXED_CHARACTER_ID } from './character-manifest.ts';
 
 export interface BrowserBenchmarkOptions {
   readonly counts?: readonly number[]; readonly warmupMs?: number; readonly measureMs?: number; readonly dpr?: number;
@@ -27,7 +27,7 @@ export async function runWebGLPlaceholderBenchmark(canvas: HTMLCanvasElement, op
   for (const count of counts) {
     const abort = new AbortController();
     const viewport = () => ({ width: stageWidth, height: stageHeight, pixelRatio: dpr });
-    const renderer = await createRenderer({ canvas, viewport: viewport(), characterUrl: '', characterId, previewClip: options.previewClip, shadows, environment: { enabled: options.environment !== false, vegetation: options.vegetation !== false, particles: options.particles !== false, wind: options.wind !== false, quality: options.quality ?? 'medium', manualTimeMinutes: options.manualTimeMinutes ?? null }, signal: abort.signal });
+    const renderer = await createRenderer({ canvas, viewport: viewport(), characterUrl: '', characterId: characterId === MIXED_CHARACTER_ID ? MIXED_CHARACTER_ID : characterId, previewClip: options.previewClip, shadows, environment: { enabled: options.environment !== false, vegetation: options.vegetation !== false, particles: options.particles !== false, wind: options.wind !== false, quality: options.quality ?? 'medium', manualTimeMinutes: options.manualTimeMinutes ?? null }, signal: abort.signal });
     const loop = new IndependentRenderLoop(renderer, canvas, viewport, targetFps);
     loop.publish({ nowMs: performance.now(), deltaSeconds: 0, tracking: makeFrame(count, 0, animationMode), world: { id: 'living-garden', dayPhase: .5 }, companions: [] } satisfies SceneSnapshot);
     const started = performance.now(); const publish = window.setInterval(() => { const phase = (performance.now() - started) / 1000; loop.publish({ nowMs: performance.now(), deltaSeconds: .1, tracking: makeFrame(count, phase, animationMode), world: { id: 'living-garden', dayPhase: .5 }, companions: [] } satisfies SceneSnapshot); }, 100);

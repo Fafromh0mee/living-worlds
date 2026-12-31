@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { CHARACTER_MANIFEST, MOMO_CLIP_NAMES } from '../modules/rendering/character-manifest';
+import { CHARACTER_MANIFEST, MIXED_CHARACTER_ID, MOMO_CLIP_NAMES } from '../modules/rendering/character-manifest';
 import { runWebGLPlaceholderBenchmark, type BrowserBenchmarkRow } from '../modules/rendering/browser-benchmark';
 
 const counts = [0, 1, 5, 6, 10, 20, 30, 50];
@@ -26,7 +26,7 @@ export function BenchmarkShell() {
       <label>DPR<select value={dpr} onChange={(event) => setDpr(Number(event.target.value))}><option value="0.5">0.5</option><option value="0.75">0.75</option><option value="1">1.0</option><option value="1.5">1.5</option></select></label>
       <label>FPS cap<select value={fps} onChange={(event) => setFps(event.target.value === 'uncapped' ? 'uncapped' : Number(event.target.value) as 30 | 60)}><option value="30">30</option><option value="60">60</option><option value="uncapped">uncapped</option></select></label>
       <label>Stage resolution<select value={stageSize} onChange={(event) => setStageSize(event.target.value as '1920x1080' | '1280x720')}><option value="1920x1080">1920×1080</option><option value="1280x720">1280×720</option></select></label>
-      <label>Character<select value={characterId} onChange={(event) => setCharacterId(event.target.value)}>{CHARACTER_MANIFEST.characters.map((entry) => <option key={entry.id} value={entry.id}>{entry.id}</option>)}</select></label>
+      <label>Character<select value={characterId} onChange={(event) => setCharacterId(event.target.value)}><option value={MIXED_CHARACTER_ID}>mixed (balanced)</option>{CHARACTER_MANIFEST.characters.map((entry) => <option key={entry.id} value={entry.id}>{entry.id}</option>)}</select></label>
       <label>Animation<select value={animationMode} onChange={(event) => setAnimationMode(event.target.value as 'idle' | 'walk')}><option value="idle">Idle · Stand_and_Chat</option><option value="walk">Walk · Walking</option></select></label>
       <label>Clip preview<select value={previewClip} onChange={(event) => setPreviewClip(event.target.value)}>{MOMO_CLIP_NAMES.map((clip) => <option key={clip} value={clip}>{clip}</option>)}</select></label>
       <label><input type="checkbox" checked={shadows} onChange={(event) => setShadows(event.target.checked)} /> Shadows enabled</label>

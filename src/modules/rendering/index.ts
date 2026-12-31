@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import type { RendererFactory, RendererOptions, SceneRenderer, SceneSnapshot, TrackId, TrackedPerson, ViewportSize } from '../../shared/contracts.ts';
 import { RenderMetrics } from './metrics.ts';
-import { CHARACTER_MANIFEST, characterForTrack, validateCharacterManifest, type CharacterManifestEntry } from './character-manifest.ts';
+import { CHARACTER_MANIFEST, characterForTrack, MIXED_CHARACTER_ID, validateCharacterManifest, type CharacterManifestEntry } from './character-manifest.ts';
 import { LivingEnvironment } from '../environment/index.ts';
 import { decideLocomotion, VISITOR_FACING_YAW } from './locomotion.ts';
 
@@ -138,7 +138,7 @@ class CharacterRenderer implements SceneRenderer {
   private createAvatar(person: TrackedPerson): Avatar {
     const root = new THREE.Group();
     root.name = `avatar-${person.id}`;
-    const template = this.templates.get(this.characterId ?? characterForTrack(person.id).id) ?? this.templates.values().next().value!;
+    const template = this.templates.get(this.selectCharacter(person).id) ?? this.templates.values().next().value!;
     const cloned = cloneSkeleton(template.object);
     cloned.rotation.set(template.entry.rotation.x, template.entry.rotation.y, template.entry.rotation.z);
     root.add(cloned);
@@ -157,6 +157,18 @@ class CharacterRenderer implements SceneRenderer {
     this.scene.add(root);
     this.play(avatar, 'idle', 0);
     return avatar;
+  }
+
+  private selectCharacter(person: TrackedPerson): CharacterManifestEntry {
+    if (this.characterId && this.characterId !== MIXED_CHARACTER_ID) return CHARACTER_MANIFEST.characters.find((entry) => entry.id === this.characterId) ?? characterForTrack(person.id);
+    const candidates = CHARACTER_MANIFEST.characters.filter((entry) => entry.id !== 'placeholder' && this.templates.has(entry.id));
+    if (candidates.length < 2) return characterForTrack(person.id);
+    const nearby = [...this.avatars.values()].filter((avatar) => avatar.root.position.distanceTo(this.positionFor(person)) < 2.5).map((avatar) => avatar.character.id);
+    const counts = new Map(candidates.map((entry) => [entry.id, 0]));
+    for (const avatar of this.avatars.values()) if (counts.has(avatar.character.id)) counts.set(avatar.character.id, counts.get(avatar.character.id)! + 1);
+    const preferred = candidates.filter((entry) => !nearby.includes(entry.id));
+    const pool = preferred.length ? preferred : candidates;
+    return [...pool].sort((a, b) => (counts.get(a.id)! - counts.get(b.id)!) || (characterForTrack(person.id, { ...CHARACTER_MANIFEST, characters: [a, b] }).id === a.id ? -1 : 1))[0];
   }
 
   private scaleFor(person: TrackedPerson, character: CharacterManifestEntry = characterForTrack(person.id)) {
@@ -326,7 +338,7 @@ export const createRenderer: RendererFactory = async (options) => {
   const errors = validateCharacterManifest(CHARACTER_MANIFEST);
   if (errors.length) throw new Error(`Invalid character manifest: ${errors.join('; ')}`);
   const templates = new Map<string, CharacterTemplate>();
-  for (const entry of CHARACTER_MANIFEST.characters) {
+    for (const entry of CHARACTER_MANIFEST.characters) {
     templates.set(entry.id, await loadTemplate(entry, entry.id === CHARACTER_MANIFEST.defaultCharacterId ? options.characterUrl : '', options.signal));
   }
   options.signal.throwIfAborted();
