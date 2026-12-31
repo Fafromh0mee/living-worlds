@@ -20,11 +20,11 @@ test('render FPS starts at first sample and reset starts a new interval', () => 
   const metrics = new RenderMetrics();
   metrics.record(4, 1, 1000); metrics.record(4, 1, 1100);
   assert.equal(metrics.report(1).elapsedSeconds, .1);
-  assert.equal(metrics.report(1).renderFps, 20);
+  assert.equal(metrics.report(1).renderFps, 10);
   metrics.reset();
   metrics.record(4, 1, 5000); metrics.record(4, 1, 5100);
   assert.equal(metrics.report(1).elapsedSeconds, .1);
-  assert.equal(metrics.report(1).renderFps, 20);
+  assert.equal(metrics.report(1).renderFps, 10);
 });
 
 test('mock benchmark covers requested crowd sizes with bounded reports', () => {

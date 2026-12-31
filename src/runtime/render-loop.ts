@@ -32,7 +32,7 @@ export interface RenderTelemetry extends RenderReport {
   readonly webglVendor: string;
   readonly webglRenderer: string;
   readonly memoryMeasured: boolean;
-  readonly renderFpsBasis: 'render-calls-over-raf-time';
+  readonly renderFpsBasis: 'render-intervals-over-first-last';
 }
 
 interface RendererTelemetrySource extends SceneRenderer {
@@ -99,8 +99,9 @@ export class IndependentRenderLoop {
     if (!snapshot) return;
     const viewport = this.getViewport();
     this.renderer.resize(viewport);
-    this.renderer.render({ ...snapshot, nowMs, deltaSeconds: Math.min(.1, Math.max(0, (nowMs - (this.lastRenderMs > 0 ? this.lastRenderMs : nowMs)) / 1000)) });
-    this.lastRenderMs = nowMs;
+    const previousRenderMs = this.lastRenderMs > 0 ? this.lastRenderMs : nowMs;
+    this.renderer.render({ ...snapshot, nowMs, deltaSeconds: Math.min(.1, Math.max(0, (nowMs - previousRenderMs) / 1000)) });
+    this.lastRenderMs = budget > 0 ? (this.lastRenderMs > 0 ? this.lastRenderMs + budget : nowMs) : nowMs;
     this.renderCount++;
     this.lastTelemetry = this.makeTelemetry();
   };
@@ -134,7 +135,7 @@ export class IndependentRenderLoop {
       webglVendor: info.vendor,
       webglRenderer: info.renderer,
       memoryMeasured,
-      renderFpsBasis: 'render-calls-over-raf-time',
+      renderFpsBasis: 'render-intervals-over-first-last',
     };
   }
 

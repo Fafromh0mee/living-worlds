@@ -113,6 +113,10 @@ export interface RendererOptions {
   readonly signal: AbortSignal;
   readonly characterId?: string;
   readonly shadows?: boolean;
+  readonly environment?: {
+    readonly enabled?: boolean; readonly vegetation?: boolean; readonly particles?: boolean; readonly wind?: boolean;
+    readonly quality?: 'low' | 'medium' | 'high'; readonly manualTimeMinutes?: number | null;
+  };
 }
 export interface SceneRenderer {
   /** Runtime owns requestAnimationFrame; renderer must not create another loop. */

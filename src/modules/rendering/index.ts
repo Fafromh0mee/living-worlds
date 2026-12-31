@@ -4,6 +4,7 @@ import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import type { RendererFactory, RendererOptions, SceneRenderer, SceneSnapshot, TrackId, TrackedPerson, ViewportSize } from '../../shared/contracts.ts';
 import { RenderMetrics } from './metrics.ts';
 import { CHARACTER_MANIFEST, characterForTrack, validateCharacterManifest, type CharacterManifestEntry } from './character-manifest.ts';
+import { LivingEnvironment } from '../environment/index.ts';
 
 interface Avatar {
   readonly id: TrackId;
@@ -64,6 +65,9 @@ class CharacterRenderer implements SceneRenderer {
   private readonly ground: THREE.Mesh;
   private readonly metrics = new RenderMetrics();
   private readonly characterId: string | undefined;
+  private readonly environment: LivingEnvironment;
+  private readonly environmentManualTimeMinutes: number | null;
+  private readonly environmentPositions = Array.from({ length: 8 }, () => new THREE.Vector2());
   private readonly clock = new THREE.Clock();
   private disposed = false;
   private lastNow = 0;
@@ -73,6 +77,7 @@ class CharacterRenderer implements SceneRenderer {
   constructor(options: RendererOptions, templates: ReadonlyMap<string, CharacterTemplate>) {
     this.canvas = options.canvas;
     this.characterId = options.characterId;
+    this.environmentManualTimeMinutes = options.environment?.manualTimeMinutes ?? null;
     this.templates = templates;
     this.renderer = new THREE.WebGLRenderer({ canvas: options.canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(clamp(options.viewport.pixelRatio, .5, 1.5));
@@ -91,6 +96,7 @@ class CharacterRenderer implements SceneRenderer {
     key.shadow.mapSize.set(1024, 1024);
     key.shadow.camera.left = -10; key.shadow.camera.right = 10; key.shadow.camera.top = 10; key.shadow.camera.bottom = -10;
     this.scene.add(key);
+    this.environment = new LivingEnvironment(this.scene, ambient, key, options.environment);
     this.ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 10), new THREE.MeshStandardMaterial({ color: 0x234c45, roughness: 1 }));
     this.ground.position.set(0, -4.8, -.5);
     this.ground.receiveShadow = true;
@@ -184,6 +190,11 @@ class CharacterRenderer implements SceneRenderer {
       avatar.root.position.y -= delta * .35;
       if (progress >= 1) { this.disposeAvatar(avatar); this.avatars.delete(id); }
     }
+    for (let index = 0; index < this.environmentPositions.length; index++) this.environmentPositions[index].set(999, 999);
+    let positionIndex = 0;
+    for (const avatar of this.avatars.values()) { if (positionIndex >= this.environmentPositions.length) break; this.environmentPositions[positionIndex++].set(avatar.root.position.x, 0); }
+    const environmentSnapshot = this.environment.update(Date.now(), snapshot.nowMs, this.environmentPositions, this.environmentManualTimeMinutes);
+    for (const avatar of this.avatars.values()) (avatar.contactShadow.material as THREE.MeshBasicMaterial).opacity *= environmentSnapshot.shadowOpacity;
     this.renderer.render(this.scene, this.camera);
     this.metrics.record(performance.now() - started, this.avatars.size, snapshot.nowMs);
   }
@@ -237,6 +248,7 @@ class CharacterRenderer implements SceneRenderer {
     for (const avatar of this.avatars.values()) this.disposeAvatar(avatar);
     this.avatars.clear();
     for (const template of this.templates.values()) this.disposeTemplate(template);
+    this.environment.dispose();
     this.ground.geometry.dispose();
     (this.ground.material as THREE.Material).dispose();
     this.renderer.renderLists.dispose();

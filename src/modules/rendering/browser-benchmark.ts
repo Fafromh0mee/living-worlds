@@ -6,9 +6,11 @@ import { CHARACTER_MANIFEST } from './character-manifest.ts';
 export interface BrowserBenchmarkOptions {
   readonly counts?: readonly number[]; readonly warmupMs?: number; readonly measureMs?: number; readonly dpr?: number;
   readonly shadows?: boolean; readonly targetFps?: 30 | 60 | 'uncapped'; readonly characterId?: string;
+  readonly environment?: boolean; readonly vegetation?: boolean; readonly particles?: boolean; readonly wind?: boolean; readonly quality?: 'low' | 'medium' | 'high'; readonly manualTimeMinutes?: number | null;
+  readonly stageWidth?: number; readonly stageHeight?: number;
 }
 export interface BrowserBenchmarkRow {
-  count: number; characterId: string; shadows: boolean; dpr: number; targetFps: 30 | 60 | 'uncapped'; warmupMs: number; measureMs: number;
+  count: number; characterId: string; environmentEnabled: boolean; vegetation: boolean; particles: boolean; wind: boolean; quality: 'low' | 'medium' | 'high'; shadows: boolean; dpr: number; targetFps: 30 | 60 | 'uncapped'; warmupMs: number; measureMs: number;
   renderFps: number; rafFps: number; rafIntervalP50Ms: number; rafIntervalP95Ms: number; rafIntervalP99Ms: number;
   cpuP50Ms: number; cpuP95Ms: number; drawCalls: number; triangles: number; geometries: number; textures: number;
   canvasWidth: number; canvasHeight: number; webglVendor: string; webglRenderer: string; memoryMeasured: boolean; jsHeapUsedMb: number | null;
@@ -20,17 +22,18 @@ export async function runWebGLPlaceholderBenchmark(canvas: HTMLCanvasElement, op
   const counts = options.counts ?? [0, 1, 5, 6, 10, 20, 30, 50];
   const warmupMs = options.warmupMs ?? 5_000; const measureMs = options.measureMs ?? 30_000;
   const dpr = options.dpr ?? 1; const shadows = options.shadows !== false; const targetFps = options.targetFps ?? 30;
+  const stageWidth = options.stageWidth ?? 1920; const stageHeight = options.stageHeight ?? 1080;
   const characterId = options.characterId ?? CHARACTER_MANIFEST.defaultCharacterId; const rows: BrowserBenchmarkRow[] = [];
   for (const count of counts) {
     const abort = new AbortController();
-    const viewport = () => ({ width: Math.max(1, canvas.clientWidth), height: Math.max(1, canvas.clientHeight), pixelRatio: dpr });
-    const renderer = await createRenderer({ canvas, viewport: viewport(), characterUrl: '', characterId, shadows, signal: abort.signal });
+    const viewport = () => ({ width: stageWidth, height: stageHeight, pixelRatio: dpr });
+    const renderer = await createRenderer({ canvas, viewport: viewport(), characterUrl: '', characterId, shadows, environment: { enabled: options.environment !== false, vegetation: options.vegetation !== false, particles: options.particles !== false, wind: options.wind !== false, quality: options.quality ?? 'medium', manualTimeMinutes: options.manualTimeMinutes ?? null }, signal: abort.signal });
     const loop = new IndependentRenderLoop(renderer, canvas, viewport, targetFps);
     loop.publish({ nowMs: performance.now(), deltaSeconds: 0, tracking: makeFrame(count), world: { id: 'living-garden', dayPhase: .5 }, companions: [] } satisfies SceneSnapshot);
     loop.start(); await new Promise<void>((resolve) => window.setTimeout(resolve, warmupMs)); loop.resetTelemetry();
     await new Promise<void>((resolve) => window.setTimeout(resolve, measureMs));
     const report = loop.report(); loop.stop(); renderer.dispose(); abort.abort();
-    if (report) rows.push({ count, characterId, shadows, dpr, targetFps, warmupMs, measureMs, renderFps: report.renderFps, rafFps: report.rafFps,
+    if (report) rows.push({ count, characterId, environmentEnabled: options.environment !== false, vegetation: options.vegetation !== false, particles: options.particles !== false, wind: options.wind !== false, quality: options.quality ?? 'medium', shadows, dpr, targetFps, warmupMs, measureMs, renderFps: report.renderFps, rafFps: report.rafFps,
       rafIntervalP50Ms: report.rafIntervalP50Ms, rafIntervalP95Ms: report.rafIntervalP95Ms, rafIntervalP99Ms: report.rafIntervalP99Ms,
       cpuP50Ms: report.p50FrameMs, cpuP95Ms: report.p95FrameMs, drawCalls: report.drawCallsMeasured, triangles: report.trianglesMeasured,
       geometries: report.geometriesMeasured, textures: report.texturesMeasured, canvasWidth: report.canvasPixelWidth, canvasHeight: report.canvasPixelHeight,

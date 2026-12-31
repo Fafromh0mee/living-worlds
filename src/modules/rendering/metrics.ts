@@ -50,7 +50,8 @@ export class RenderMetrics {
     return {
       frames: this.frameCount,
       elapsedSeconds,
-      renderFps: elapsedSeconds ? this.frameCount / elapsedSeconds : 0,
+      // FPS is an interval rate: N samples contain N-1 measured intervals.
+      renderFps: elapsedSeconds && this.frameCount > 1 ? (this.frameCount - 1) / elapsedSeconds : 0,
       meanFrameMs,
       p50FrameMs: percentile(this.samples, .5),
       p95FrameMs: percentile(this.samples, .95),
