@@ -54,3 +54,8 @@ th, td { text-align: left; padding: 10px; border-bottom: 1px solid #42635c; font
 .operator { min-height: 100dvh; max-width: 980px; margin: auto; padding: clamp(20px, 4vw, 56px); display: flex; flex-direction: column; gap: 24px; }
 .button { display: inline-block; color: inherit; background: #203a3d; border: 1px solid #638a7d; border-radius: 6px; padding: 8px 12px; text-decoration: none; }
 @keyframes invitation-pulse { 0%,100% { opacity: .55; } 50% { opacity: 1; } }
+.operator-preview { border: 1px solid #42635c; border-radius: 12px; padding: 12px; }
+.operator-preview-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.operator-preview-head span { color: #b5c9c8; font-size: .8rem; }
+.operator-preview-frame { width: min(640px, 100%); aspect-ratio: 16 / 9; background: #152a30; border-radius: 8px; overflow: hidden; display: grid; place-items: center; color: #b5c9c8; }
+.operator-preview-frame img { width: 100%; height: 100%; object-fit: cover; display: block; }

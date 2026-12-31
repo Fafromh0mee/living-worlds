@@ -92,6 +92,7 @@ class CharacterRenderer implements SceneRenderer {
   private readonly characterId: string | undefined;
   private readonly previewClip: string | undefined;
   private characterScale: number;
+  private readonly onFrameRendered?: () => void;
   private readonly environment: LivingEnvironment;
   private environmentManualTimeMinutes: number | null;
   private readonly environmentPositions = Array.from({ length: 8 }, () => new THREE.Vector2());
@@ -106,6 +107,7 @@ class CharacterRenderer implements SceneRenderer {
     this.characterId = options.characterId;
     this.previewClip = options.previewClip;
     this.characterScale = clamp(options.characterScale ?? 1, .5, 2);
+    this.onFrameRendered = options.onFrameRendered;
     this.environmentManualTimeMinutes = options.environment?.manualTimeMinutes ?? null;
     this.templates = templates;
     this.renderer = new THREE.WebGLRenderer({ canvas: options.canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -298,6 +300,7 @@ class CharacterRenderer implements SceneRenderer {
     const environmentSnapshot = this.environment.update(Date.now(), snapshot.nowMs, this.environmentPositions, this.environmentManualTimeMinutes);
     for (const avatar of this.avatars.values()) (avatar.contactShadow.material as THREE.MeshBasicMaterial).opacity *= environmentSnapshot.shadowOpacity;
     this.renderer.render(this.scene, this.camera);
+    this.onFrameRendered?.();
     this.metrics.record(performance.now() - started, this.avatars.size, snapshot.nowMs);
   }
 

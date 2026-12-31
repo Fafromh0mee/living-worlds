@@ -35,6 +35,8 @@ export function KioskShell({ presentation = false }: { presentation?: boolean })
   const sessionRef = useRef<VisionSession | null>(null);
   const renderLoopRef = useRef<IndependentRenderLoop | null>(null);
   const companionRef = useRef<AdaptiveCompanionController | null>(null);
+  const operatorSyncRef = useRef<ReturnType<typeof openOperatorSync> | null>(null);
+  const previewRef = useRef({ fps: 0 as 0 | 5 | 10 | 15, width: 640, height: 360, lastCapture: 0, sequence: 0, inFlight: false });
   const settleRef = useRef<((result: RunResult) => void) | null>(null);
   const generation = useRef(0);
   const configurationRef = useRef<RunConfiguration | null>(null);
@@ -60,6 +62,17 @@ export function KioskShell({ presentation = false }: { presentation?: boolean })
   const [results, setResults] = useState<(RunResult & { source: string })[]>([]);
   const [counts, setCounts] = useState({ detected: 0, visible: 0, coasting: 0 });
   const busy = status !== 'idle' || batch;
+
+  const publishPreview = useCallback(() => {
+    const config = previewRef.current; const sync = operatorSyncRef.current; const canvas = renderCanvasRef.current; if (!sync || !canvas || !config.fps || config.inFlight) return;
+    const now = performance.now(); if (now - config.lastCapture < 1000 / config.fps) return;
+    config.lastCapture = now; config.inFlight = true;
+    const composite = document.createElement('canvas'); composite.width = config.width; composite.height = config.height; const context = composite.getContext('2d');
+    if (!context) { config.inFlight = false; return; }
+    const video = videoRef.current; if (video && video.readyState >= 2 && video.videoWidth) context.drawImage(video, 0, 0, config.width, config.height); else { context.fillStyle = '#152a30'; context.fillRect(0, 0, config.width, config.height); }
+    context.drawImage(canvas, 0, 0, config.width, config.height);
+    composite.toBlob((blob) => { config.inFlight = false; if (!blob || !config.fps || !operatorSyncRef.current) return; config.sequence++; operatorSyncRef.current.send({ type: 'preview-frame', id: createOperatorId('experience-preview'), at: Date.now(), sequence: config.sequence, timestamp: performance.now(), width: config.width, height: config.height, blob }); }, 'image/webp', .72);
+  }, []);
 
   const finish = useCallback(async (session: VisionSession, completed: boolean, text: string) => {
     if (sessionRef.current !== session) return;
@@ -89,6 +102,8 @@ export function KioskShell({ presentation = false }: { presentation?: boolean })
     const canvas = canvasRef.current!;
     const renderCanvas = renderCanvasRef.current!;
     const sync = presentation ? openOperatorSync((message) => {
+      if (message.type === 'preview-subscribe') { previewRef.current.fps = message.fps; previewRef.current.width = message.width; previewRef.current.height = message.height; }
+      if (message.type === 'preview-unsubscribe') previewRef.current.fps = 0;
       if (message.type === 'settings') {
         const next = message.settings;
         setResolution(next.cameraResolution); setDetectionFps(next.detectionFps); setCapacity(next.capacity); setThreshold(next.confidence); setRenderDpr(next.dpr); setVideoBackground(next.background === 'video'); setManualTimeMinutes(next.manualTimeMinutes);
@@ -101,6 +116,7 @@ export function KioskShell({ presentation = false }: { presentation?: boolean })
         sync?.send({ type: 'ack', id: createOperatorId('experience'), at: Date.now(), requestId: message.id, status: 'applied' });
       }
     }) : null;
+    operatorSyncRef.current = sync;
     const telemetryTimer = presentation ? window.setInterval(() => {
       sync?.send({ type: 'telemetry', id: createOperatorId('experience'), at: Date.now(), telemetry: { camera: status, activeVisitors: countsRef.current.visible, inferenceFps: report?.detectionFps ?? 0, inferenceP95Ms: report?.p95InferenceMs ?? 0, renderFps: renderReport?.renderFps ?? 0, npcCount: 0, memory: renderReport?.jsHeapUsedMb ?? null } });
     }, 500) : null;
@@ -134,6 +150,7 @@ export function KioskShell({ presentation = false }: { presentation?: boolean })
       renderCanvas.removeEventListener('webglcontextlost', contextLost);
       if (telemetryTimer) window.clearInterval(telemetryTimer);
       sync?.close();
+      operatorSyncRef.current = null; previewRef.current.fps = 0;
       const active = sessionRef.current;
       if (active) void finish(active, false, 'Stopped');
       surface.current?.clear(); surface.current = null;
@@ -190,7 +207,7 @@ export function KioskShell({ presentation = false }: { presentation?: boolean })
           const canvas = renderCanvasRef.current;
           if (!canvas) throw new Error('Renderer canvas is unavailable');
           const viewport = () => ({ width: Math.max(1, canvas.clientWidth), height: Math.max(1, canvas.clientHeight), pixelRatio: Math.min(renderDpr, KIOSK_CONFIG.maxPixelRatio) });
-          rendererRef.current = await createRenderer({ canvas, viewport: viewport(), characterUrl: KIOSK_CONFIG.characterUrl, characterScale, videoBackground, shadows: initialSettings.shadows, environment: { enabled: !videoBackground, vegetation: initialSettings.vegetation, particles: initialSettings.particles, wind: initialSettings.wind, quality: initialSettings.graphics, manualTimeMinutes }, signal: rendererAbort.signal });
+          rendererRef.current = await createRenderer({ canvas, viewport: viewport(), characterUrl: KIOSK_CONFIG.characterUrl, characterScale, videoBackground, shadows: initialSettings.shadows, onFrameRendered: publishPreview, environment: { enabled: !videoBackground, vegetation: initialSettings.vegetation, particles: initialSettings.particles, wind: initialSettings.wind, quality: initialSettings.graphics, manualTimeMinutes }, signal: rendererAbort.signal });
           renderLoopRef.current = new IndependentRenderLoop(rendererRef.current, canvas, viewport, KIOSK_CONFIG.targetRenderFps);
           renderLoopRef.current.start();
           await session.start();
